@@ -1,0 +1,60 @@
+update client_cadence cd set coletas=v.n, media_dias=v.media, ultima_coleta=v.ultima, atualizado_em=now(),
+  datas=(select array_agg(c.collect_date order by c.collect_date) from coletas c where c.client_id=v.client_id)
+from (values
+('cli-170',11,26.8,'2026-11-26'::date),
+('cli-237',51,6.2,'2026-11-25'::date),
+('cli-30',28,12.1,'2026-11-27'::date),
+('cli-203',14,23.6,'2026-11-23'::date),
+('cli-144',59,5.5,'2026-11-26'::date),
+('cli-284',10,7.7,'2026-11-23'::date),
+('cli-318',2,12,'2026-11-23'::date),
+('cli-177',14,19.2,'2026-11-24'::date),
+('cli-209',27,10.3,'2026-11-27'::date),
+('cli-242',47,7,'2026-11-24'::date),
+('cli-244',14,23.8,'2026-11-27'::date),
+('cli-143',14,24.5,'2026-11-27'::date),
+('cli-145',20,15.1,'2026-11-23'::date),
+('cli-161',8,28.1,'2026-11-25'::date),
+('cli-19',10,11.9,'2026-11-26'::date),
+('cli-210',24,14.1,'2026-11-27'::date),
+('cli-159',27,10.3,'2026-11-25'::date),
+('cli-187',22,15.4,'2026-11-27'::date),
+('cli-171',6,49.2,'2026-11-24'::date),
+('cli-155',5,68.3,'2026-11-26'::date),
+('cli-59',44,7.5,'2026-11-26'::date),
+('cli-247',24,13.5,'2026-11-26'::date),
+('cli-248',28,11.9,'2026-11-24'::date),
+('cli-85',42,7.8,'2026-11-23'::date),
+('cli-125',16,20.6,'2026-11-26'::date),
+('cli-112',25,13.5,'2026-11-26'::date),
+('cli-165',13,19.9,'2026-11-24'::date),
+('cli-269',5,24,'2026-11-24'::date),
+('cli-278',40,8.3,'2026-11-25'::date),
+('cli-20',32,10.5,'2026-11-27'::date),
+('cli-93',8,42.7,'2026-11-23'::date),
+('cli-4',21,16.1,'2026-11-25'::date),
+('cli-90',31,10.7,'2026-11-23'::date),
+('cli-220',13,8.6,'2026-11-23'::date),
+('cli-64',11,30,'2026-11-23'::date),
+('cli-62',26,12.6,'2026-11-23'::date),
+('cli-66',57,5.7,'2026-11-26'::date),
+('cli-259',28,11.5,'2026-11-27'::date),
+('cli-78',11,27.2,'2026-11-23'::date),
+('cli-172',53,6.2,'2026-11-27'::date),
+('cli-160',65,5,'2026-11-24'::date),
+('cli-212',23,11.1,'2026-11-26'::date),
+('cli-262',46,7.1,'2026-11-24'::date),
+('cli-199',12,28.1,'2026-11-26'::date)
+) as v(client_id,n,media,ultima) where cd.client_id=v.client_id;
+
+insert into client_cadence (client_id, nome_planilha, media_dias, coletas, ultima_coleta, datas) values
+(null,'LEG LOG/ ECOHEALTH - ',1,4,'2026-11-26',array['2026-11-23','2026-11-24','2026-11-25','2026-11-26']::date[]),
+(null,'ECO USINA/ ECO NOBRE - ',null,1,'2026-11-24',array['2026-11-24']::date[]),
+(null,'EMDF - PLN',2,2,'2026-11-26',array['2026-11-24','2026-11-26']::date[]),
+(null,'HABITAT GESSO - PLN',null,1,'2026-11-24',array['2026-11-24']::date[]),
+(null,'JG LOCAÇÕES - PLN',null,1,'2026-11-26',array['2026-11-26']::date[]),
+(null,'JOSE ANTONIO ',null,1,'2026-11-27',array['2026-11-27']::date[])
+on conflict (nome_planilha) do update set client_id=excluded.client_id, media_dias=excluded.media_dias, coletas=excluded.coletas, ultima_coleta=excluded.ultima_coleta, datas=excluded.datas, atualizado_em=now();
+
+update clients cl set last_collect_at = x.m from (select client_id, max(collect_date) m from coletas group by 1) x
+where cl.id=x.client_id and (cl.last_collect_at is null or cl.last_collect_at < x.m);
