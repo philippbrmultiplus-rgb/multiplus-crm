@@ -523,6 +523,55 @@ function clientFromRow(r: Record<string, any>): Client {
   };
 }
 
+/** nome que vai para o cadastro a partir do nome usado na planilha de coletas */
+function nomeDoCadastro(nomePlanilha: string): string {
+  const limpo = String(nomePlanilha ?? "")
+    .replace(/\s*-\s*(PLN|PNL)\s*$/i, "")
+    .replace(/[\s\-/]+$/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return limpo || String(nomePlanilha ?? "").trim();
+}
+
+/**
+ * Nome que aparece na planilha sem cliente vinculado entra na carteira na hora,
+ * sem segmento: assim o volume já aparece na lista de clientes e nos números de
+ * acompanhamento. O coordenador só informa o segmento depois, e os relatórios
+ * passam a distribuir esse cliente no grupo correto.
+ */
+async function criarClientesDaPlanilha(nomes: string[]): Promise<Client[]> {
+  const unicos = [...new Set(nomes.map(nomeDoCadastro).filter(Boolean))];
+  if (unicos.length === 0) return [];
+  const novos: Client[] = unicos.map((nome, i) => ({
+    id: `cli-${Date.now()}-${i}${Math.random().toString(36).slice(2, 5)}`,
+    name: nome,
+    segment: "",
+    segmentoComercial: null,
+    address: "",
+    city: "",
+    state: "SP",
+    active: true,
+    total2025: 0,
+    total2026: 0,
+    avgMonthly: 0,
+    tier: "D",
+    // fora da rota até o coordenador informar segmento e cadência
+    freqMonth: 0,
+    isProspecao: false,
+    lat: null,
+    lng: null,
+    geocodeStatus: "pendente",
+    lastCollectAt: null,
+    lastVisitAt: null,
+  }));
+  const { error } = await supabase.from("clients").insert(novos.map((c) => clientToRow(c)));
+  if (error) {
+    console.warn("cadastrar clientes que vieram da planilha:", error.message);
+    return [];
+  }
+  return novos;
+}
+
 function clientToRow(c: Client): Record<string, any> {
   return {
     id: c.id,
@@ -967,17 +1016,33 @@ export function DataProvider({ children }: { children: ReactNode }) {
     ) => {
       if (!uidRef.current) return;
       if (roleRef.current !== "coordenador" && !checarAtualizarPlanilha()) return;
-      const dados = await carregarPlanilha(clients);
-      if (!dados) {
+      const dadosLidos = await carregarPlanilha(clients);
+      if (!dadosLidos) {
         toast.error("Não foi possível ler a planilha de coletas do app.");
         return;
       }
+      let dados = dadosLidos;
       // a planilha já está na versão importada? então não há nada a fazer
       const precisa =
         !!opts?.forcar ||
         !!opts?.semDados ||
         (!!dados.versao && dados.versao !== (opts?.versaoSalva ?? null));
       if (!precisa) return;
+
+      // nome que não tem cadastro entra na carteira sem segmento, para o volume já
+      // contar nos acompanhamentos; depois o coordenador informa o segmento correto
+      let clientesBase = clients;
+      if (dados.semCadastro.length > 0 && roleRef.current === "coordenador") {
+        const novos = await criarClientesDaPlanilha(dados.semCadastro);
+        if (novos.length > 0) {
+          clientesBase = [...clients, ...novos];
+          const recalculado = await carregarPlanilha(clientesBase);
+          if (recalculado) dados = recalculado;
+          toast.info("Clientes novos incluídos na carteira", {
+            description: `Sem segmento por enquanto: ${novos.map((c) => c.name).join(", ")}.`,
+          });
+        }
+      }
 
       const erroVolumes = await enviarEmLotes(
         dados.volumes.map((v) => ({
@@ -1063,12 +1128,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
 
       // a data da última coleta aparece na lista de clientes ("Últ. troca")
-      const comData = clients.map((c) => {
+      const comData = clientesBase.map((c) => {
         const data = dados.ultimaColeta[c.id];
         if (!data) return c;
         return c.lastCollectAt && c.lastCollectAt >= data ? c : { ...c, lastCollectAt: data };
       });
-      const alterados = comData.filter((c, i) => c.lastCollectAt !== clients[i].lastCollectAt);
+      const alterados = comData.filter((c, i) => c.lastCollectAt !== clientesBase[i].lastCollectAt);
       if (alterados.length > 0) {
         await enviarEmLotes(alterados, (parte) =>
           supabase.from("clients").upsert(parte.map((c) => clientToRow(c))),

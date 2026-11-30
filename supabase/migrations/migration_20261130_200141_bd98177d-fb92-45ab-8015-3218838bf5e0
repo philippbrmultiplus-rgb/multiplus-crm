@@ -1,0 +1,40 @@
+insert into clients (id, name, segment, address, city, state, active, total_2025, total_2026, avg_monthly, tier, freq_month, geocode_status, is_prospecao, updated_at)
+values
+('cli-320','ECO USINA/ ECO NOBRE','','','','SP',true,0,0,0,'D',1,'pendente',false,now()),
+('cli-321','EMDF','','','','SP',true,0,0,0,'D',1,'pendente',false,now()),
+('cli-322','HABITAT GESSO','','','','SP',true,0,0,0,'D',1,'pendente',false,now()),
+('cli-323','JG LOCAÇÕES','','','','SP',true,0,0,0,'D',1,'pendente',false,now()),
+('cli-324','JOSE ANTONIO','','','','SP',true,0,0,0,'D',1,'pendente',false,now()),
+('cli-325','LEG LOG/ ECOHEALTH','','','','SP',true,0,0,0,'D',1,'pendente',false,now())
+on conflict (id) do nothing;
+
+update client_monthly_volumes set id='vol-cli-320-2026-11-01', client_id='cli-320', label=null where id='vol-sem-eco-usina-eco-nobre-2026-11-01';
+update client_monthly_volumes set id='vol-cli-321-2026-11-01', client_id='cli-321', label=null where id='vol-sem-emdf-pln-2026-11-01';
+update client_monthly_volumes set id='vol-cli-322-2026-11-01', client_id='cli-322', label=null where id='vol-sem-habitat-gesso-pln-2026-11-01';
+update client_monthly_volumes set id='vol-cli-323-2026-11-01', client_id='cli-323', label=null where id='vol-sem-jg-locacoes-pln-2026-11-01';
+update client_monthly_volumes set id='vol-cli-324-2026-11-01', client_id='cli-324', label=null where id='vol-sem-jose-antonio-2026-11-01';
+update client_monthly_volumes set id='vol-cli-325-2026-11-01', client_id='cli-325', label=null where id='vol-sem-leg-log-ecohealth-2026-11-01';
+
+insert into coletas (client_id, collect_date, volume_m3, trocas) values
+('cli-320','2026-11-24',26,2),
+('cli-321','2026-11-24',52,2),
+('cli-321','2026-11-26',26,1),
+('cli-322','2026-11-24',5,1),
+('cli-323','2026-11-26',50,1),
+('cli-324','2026-11-27',10,2),
+('cli-325','2026-11-23',52,2),
+('cli-325','2026-11-24',52,2),
+('cli-325','2026-11-25',52,2),
+('cli-325','2026-11-26',52,2)
+on conflict (client_id, collect_date) do update set volume_m3=excluded.volume_m3, trocas=excluded.trocas;
+
+update client_cadence set client_id='cli-320', atualizado_em=now() where nome_planilha='ECO USINA/ ECO NOBRE - ';
+update client_cadence set client_id='cli-321', atualizado_em=now() where nome_planilha='EMDF - PLN';
+update client_cadence set client_id='cli-322', atualizado_em=now() where nome_planilha='HABITAT GESSO - PLN';
+update client_cadence set client_id='cli-323', atualizado_em=now() where nome_planilha='JG LOCAÇÕES - PLN';
+update client_cadence set client_id='cli-324', atualizado_em=now() where nome_planilha='JOSE ANTONIO ';
+update client_cadence set client_id='cli-325', atualizado_em=now() where nome_planilha='LEG LOG/ ECOHEALTH - ';
+
+update clients set last_collect_at='2026-11-24' where id in ('cli-320','cli-322');
+update clients set last_collect_at='2026-11-26' where id in ('cli-321','cli-323','cli-325');
+update clients set last_collect_at='2026-11-27' where id='cli-324';

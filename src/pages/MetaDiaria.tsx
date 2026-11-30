@@ -302,6 +302,13 @@ export default function MetaDiaria() {
                 <span className="block">{formatM3(Math.round(toneladasMes * 10) / 10)} t de material</span>
               )}
             </p>
+            {semSegmento.length > 0 && (
+              <p className="text-xs text-muted-foreground">
+                {semSegmento.length} cliente{semSegmento.length === 1 ? "" : "s"} sem segmento:{" "}
+                {formatM3(Math.round(semSegmento.reduce((acc, c) => acc + c.volume, 0) * 10) / 10)} m³
+                fora dos grupos
+              </p>
+            )}
           </CardHeader>
         </Card>
         <Card className="card-soft">

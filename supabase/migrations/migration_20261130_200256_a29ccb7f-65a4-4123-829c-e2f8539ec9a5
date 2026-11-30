@@ -1,0 +1,1 @@
+update clients set freq_month=0, updated_at=now() where id in ('cli-320','cli-321','cli-322','cli-323','cli-324','cli-325');
