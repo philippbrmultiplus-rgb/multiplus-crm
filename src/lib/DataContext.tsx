@@ -38,6 +38,7 @@ import type {
 import { generateWeekRoute, mergeWeekRoute } from "./route";
 import { carregarPlanilha, type LancamentoPlanilha } from "./planilha";
 import { formatDateBR, toLocalDateKey } from "./geo";
+import { tierOfFreq } from "./cadence";
 
 /**
  * Memória local (cache do navegador) separada por unidade: o mesmo código roda em
@@ -1716,17 +1717,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
           if (!row?.user_id) return;
           const userId = String(row.user_id);
           if (payload.eventType === "DELETE") {
-            const clientNotes = (clientNotesRes.data ?? []).map((r) =>
-      clientNoteFromRow(r as unknown as Record<string, any>),
-    );
-    setPermissoes((lista) => lista.filter((p) => p.userId !== userId));
+            setPermissoes((lista) => lista.filter((p) => p.userId !== userId));
             return;
           }
           const p = permissaoFromRow(row);
-          const clientNotes = (clientNotesRes.data ?? []).map((r) =>
-      clientNoteFromRow(r as unknown as Record<string, any>),
-    );
-    setPermissoes((lista) =>
+          setPermissoes((lista) =>
             lista.some((x) => x.userId === userId)
               ? lista.map((x) => (x.userId === userId ? p : x))
               : [...lista, p],
@@ -3310,10 +3305,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         { onConflict: "user_id" },
       );
       if (error) return error.message;
-      const clientNotes = (clientNotesRes.data ?? []).map((r) =>
-      clientNoteFromRow(r as unknown as Record<string, any>),
-    );
-    setPermissoes((lista) =>
+      setPermissoes((lista) =>
         lista.some((p) => p.userId === userId)
           ? lista.map((p) => (p.userId === userId ? registro : p))
           : [...lista, registro],
