@@ -1,0 +1,69 @@
+insert into coletas (client_id, collect_date, volume_m3, trocas) values
+('cli-193','2026-11-30',26,1),
+('cli-248','2026-11-30',4,1),
+('cli-84','2026-11-30',26,1),
+('cli-33','2026-11-30',26,1),
+('cli-160','2026-11-30',26,1),
+('cli-48','2026-11-30',52,2),
+('cli-104','2026-11-30',26,1),
+('cli-59','2026-11-30',26,1),
+('cli-285','2026-11-30',5,1),
+('cli-208','2026-11-30',10,2),
+('cli-131','2026-11-30',5,1),
+('cli-197','2026-11-30',0,1),
+('cli-145','2026-11-30',10,2),
+('cli-325','2026-11-30',52,2)
+on conflict (client_id, collect_date) do update set volume_m3=excluded.volume_m3, trocas=excluded.trocas;
+
+insert into client_monthly_volumes (id, client_id, label, month, volume_m3, toneladas) values
+('vol-cli-193-2026-11-01','cli-193',null,'2026-11-01',52,0),
+('vol-cli-248-2026-11-01','cli-248',null,'2026-11-01',20,0),
+('vol-cli-84-2026-11-01','cli-84',null,'2026-11-01',104,0),
+('vol-cli-33-2026-11-01','cli-33',null,'2026-11-01',26,0),
+('vol-cli-160-2026-11-01','cli-160',null,'2026-11-01',156,0),
+('vol-cli-48-2026-11-01','cli-48',null,'2026-11-01',208,0),
+('vol-cli-104-2026-11-01','cli-104',null,'2026-11-01',26,0),
+('vol-cli-59-2026-11-01','cli-59',null,'2026-11-01',104,0),
+('vol-cli-285-2026-11-01','cli-285',null,'2026-11-01',10,0),
+('vol-cli-208-2026-11-01','cli-208',null,'2026-11-01',20,0),
+('vol-cli-131-2026-11-01','cli-131',null,'2026-11-01',5,0),
+('vol-cli-197-2026-11-01','cli-197',null,'2026-11-01',0,0),
+('vol-cli-145-2026-11-01','cli-145',null,'2026-11-01',25,0),
+('vol-cli-325-2026-11-01','cli-325',null,'2026-11-01',260,0)
+on conflict (id) do update set client_id=excluded.client_id, label=null, volume_m3=excluded.volume_m3;
+
+update client_cadence cd set coletas=v.n, media_dias=v.media, ultima_coleta=v.ultima, atualizado_em=now(),
+  datas=(select array_agg(c.collect_date order by c.collect_date) from coletas c where c.client_id=v.client_id)
+from (values
+('cli-193',21,16.1,'2026-11-30'::date),
+('cli-248',29,11.7,'2026-11-30'::date),
+('cli-84',46,7.3,'2026-11-30'::date),
+('cli-33',11,31.8,'2026-11-30'::date),
+('cli-160',66,5.1,'2026-11-30'::date),
+('cli-48',43,7.8,'2026-11-30'::date),
+('cli-104',2,40,'2026-11-30'::date),
+('cli-59',45,7.4,'2026-11-30'::date),
+('cli-285',6,27.4,'2026-11-30'::date),
+('cli-208',17,19.9,'2026-11-30'::date),
+('cli-131',7,24.2,'2026-11-30'::date),
+('cli-197',7,39.5,'2026-11-30'::date),
+('cli-145',21,14.7,'2026-11-30'::date),
+('cli-325',5,1.8,'2026-11-30'::date)
+) as v(client_id,n,media,ultima) where cd.client_id=v.client_id;
+
+update clients cl set last_collect_at = greatest(coalesce(cl.last_collect_at,'1900-01-01'::date), v.ultima) from (values
+('cli-193','2026-11-30'::date),
+('cli-248','2026-11-30'::date),
+('cli-84','2026-11-30'::date),
+('cli-33','2026-11-30'::date),
+('cli-160','2026-11-30'::date),
+('cli-48','2026-11-30'::date),
+('cli-104','2026-11-30'::date),
+('cli-59','2026-11-30'::date),
+('cli-285','2026-11-30'::date),
+('cli-208','2026-11-30'::date),
+('cli-131','2026-11-30'::date),
+('cli-197','2026-11-30'::date),
+('cli-145','2026-11-30'::date),
+('cli-325','2026-11-30'::date)
+) as v(id, ultima) where cl.id=v.id;
