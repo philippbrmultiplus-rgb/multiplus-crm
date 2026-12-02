@@ -1684,7 +1684,7 @@ function EditClientDialog({
                   const quantidades = quantidadesComPeso(p);
                   const unitario = parseValorUnitario(p.valorUnitario);
                   const quantidade = quantidadeDaBase(base, quantidades);
-                  const valor = valorApagarDoMes(base, unitario, quantidades);
+                  const valor = valorAPagarDoMes(base, unitario, quantidades);
 
                   // valor fechado: quadrante com a base e o total a pagar do mês
                   if (valor != null && unitario != null) {
