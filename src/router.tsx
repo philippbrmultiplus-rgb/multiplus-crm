@@ -20,6 +20,7 @@ const MetaDiaria = lazy(() => import("./pages/MetaDiaria"));
 const ApresentacaoMensal = lazy(() => import("./pages/ApresentacaoMensal"));
 const Cadencia = lazy(() => import("./pages/Cadencia"));
 const ProspeccaoInterna = lazy(() => import("./pages/ProspeccaoInterna"));
+const PagamentosMensais = lazy(() => import("./pages/PagamentosMensais"));
 const Backup = lazy(() => import("./pages/Backup"));
 const NotFound = lazy(() => import("./pages/NotFound"));
 
@@ -109,6 +110,11 @@ export const routers = [
     path: "/prospeccao-interna",
     name: "prospeccao-interna",
     element: pagina(<ProspeccaoInterna />),
+  },
+  {
+    path: "/pagamentos",
+    name: "pagamentos",
+    element: pagina(<PagamentosMensais />),
   },
   {
     path: "/backup",

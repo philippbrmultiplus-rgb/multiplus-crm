@@ -882,6 +882,14 @@ interface DataContextValue {
     month: string;
     toneladas: number | null;
   }) => Promise<string | null>;
+  /** quantidades coletadas de cada cliente em um mês (m³, toneladas e cargas) */
+  carregarQuantidadesDoMes: (mes: string) => Promise<
+    Array<{ clientId: string; volumeM3: number; toneladas: number; cargas: number }>
+  >;
+  /** peso informado nas condições de pagamento em um mês */
+  carregarPesosDoMes: (
+    mes: string,
+  ) => Promise<Array<{ paymentId: string; clientId: string; toneladas: number }>>;
   /** relê a planilha de coletas publicada no app (volumes, cadência e histórico) */
   recarregarPlanilha: () => Promise<void>;
   /** envia uma planilha de atualização semanal e reaplica os números */
@@ -2229,6 +2237,68 @@ export function DataProvider({ children }: { children: ReactNode }) {
     },
     [],
   );
+
+  /** quantidades de cada cliente no mês (m³, toneladas e nº de cargas), somadas pelas coletas */
+  const carregarQuantidadesDoMes = useCallback(async (mes: string) => {
+    const inicio = `${mes.slice(0, 7)}-01`;
+    const base = new Date(`${inicio}T00:00:00Z`);
+    const seguinte = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 1))
+      .toISOString()
+      .slice(0, 10);
+    const { data, error } = await supabase
+      .from("coletas")
+      .select("client_id, volume_m3, toneladas, trocas")
+      .gte("collect_date", inicio)
+      .lt("collect_date", seguinte);
+    if (error) {
+      console.warn("quantidades do mês:", error.message);
+      return [];
+    }
+    const porCliente = new Map<
+      string,
+      { clientId: string; volumeM3: number; toneladas: number; cargas: number }
+    >();
+    for (const r of data ?? []) {
+      const row = r as Record<string, unknown>;
+      const clientId = String(row.client_id ?? "");
+      if (!clientId) continue;
+      const atual = porCliente.get(clientId) ?? {
+        clientId,
+        volumeM3: 0,
+        toneladas: 0,
+        cargas: 0,
+      };
+      atual.volumeM3 += Number(row.volume_m3 ?? 0) || 0;
+      atual.toneladas += Number(row.toneladas ?? 0) || 0;
+      atual.cargas += Math.max(1, Number(row.trocas ?? 1) || 1);
+      porCliente.set(clientId, atual);
+    }
+    return [...porCliente.values()].map((q) => ({
+      ...q,
+      volumeM3: Math.round(q.volumeM3 * 100) / 100,
+      toneladas: Math.round(q.toneladas * 100) / 100,
+    }));
+  }, []);
+
+  /** pesos informados nas condições de pagamento do mês */
+  const carregarPesosDoMes = useCallback(async (mes: string) => {
+    const { data, error } = await supabase
+      .from("client_payment_weights")
+      .select("payment_id, client_id, toneladas")
+      .eq("month", `${mes.slice(0, 7)}-01`);
+    if (error) {
+      console.warn("pesos do mês:", error.message);
+      return [];
+    }
+    return (data ?? []).map((r) => {
+      const row = r as Record<string, unknown>;
+      return {
+        paymentId: String(row.payment_id ?? ""),
+        clientId: String(row.client_id ?? ""),
+        toneladas: Number(row.toneladas ?? 0),
+      };
+    });
+  }, []);
 
   /** cria um cliente novo (ex.: prospecção) no estado e na nuvem quando for coordenador */
   const createClient = useCallback(
@@ -4088,6 +4158,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     loadClientColetas,
     loadPaymentWeights,
     savePaymentWeight,
+    carregarQuantidadesDoMes,
+    carregarPesosDoMes,
     recarregarPlanilha,
     enviarAtualizacaoPlanilha,
     podeAtualizarPlanilha:

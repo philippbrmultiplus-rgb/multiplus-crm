@@ -17,6 +17,7 @@ import {
   Route as RouteIcon,
   Target,
   Users,
+  Wallet,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -91,6 +92,12 @@ const NAV_ITEMS: NavItem[] = [
     label: "Apresentação mensal",
     icon: Presentation,
     roles: ["coordenador", "gerente", "vendedor"],
+  },
+  {
+    to: "/pagamentos",
+    label: "Pagamentos mensais",
+    icon: Wallet,
+    roles: ["coordenador", "gerente"],
   },
   { to: "/backup", label: "Dados & backup", icon: Database, roles: ["coordenador", "gerente"] },
 ];
