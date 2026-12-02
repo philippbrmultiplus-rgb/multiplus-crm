@@ -1736,6 +1736,60 @@ function EditClientDialog({
             </div>
           ))}
 
+          {/* resumo do mês: base de cálculo de cada condição e valor final a pagar */}
+          {(() => {
+            const linhas = pagamentos
+              .map((p) => {
+                if (!p.base) return null;
+                const base = p.base as BaseCalculo;
+                const quantidades = quantidadesComPeso(p);
+                const unitario = parseValorUnitario(p.valorUnitario);
+                const valor = valorAPagarDoMes(base, unitario, quantidades);
+                if (valor == null || unitario == null) return null;
+                return {
+                  id: p.id,
+                  base,
+                  conta: `${formatarQuantidade(base, quantidades)} × ${formatarReais(unitario)}`,
+                  valor,
+                };
+              })
+              .filter((l): l is { id: string; base: BaseCalculo; conta: string; valor: number } => !!l);
+            if (linhas.length === 0) return null;
+            const total = linhas.reduce((acc, l) => acc + l.valor, 0);
+            const pendentes = pagamentos.filter((p) => p.base && !linhas.some((l) => l.id === p.id));
+            return (
+              <div className="rounded-lg border border-primary/40 bg-primary/5 p-3">
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <span className="block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                      Base do cálculo · {rotuloMes(mesCalculo.mes)}
+                    </span>
+                    {linhas.map((l) => (
+                      <span key={l.id} className="flex flex-wrap items-center gap-1.5 text-sm">
+                        <Calculator className="h-3.5 w-3.5 text-primary" />
+                        <span className="font-medium">{BASE_CALCULO_LABEL[l.base]}</span>
+                        <span className="text-xs text-muted-foreground">{l.conta}</span>
+                      </span>
+                    ))}
+                    {pendentes.length > 0 && (
+                      <span className="block text-[11px] text-muted-foreground">
+                        {pendentes.length} condição(ões) ainda sem valor calculado.
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-right">
+                    <span className="block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                      Valor final a ser pago
+                    </span>
+                    <span className="block text-3xl font-semibold tabular-nums text-primary">
+                      {formatarReais(total)}
+                    </span>
+                  </div>
+                </div>
+              </div>
+            );
+          })()}
+
           {/* contrato de prestação de serviços: dados usados no documento em Word */}
           <div className="space-y-3 rounded-lg border p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
