@@ -871,6 +871,17 @@ interface DataContextValue {
   ) => Promise<
     Array<{ date: string; note: string; volume: number | null; toneladas: number | null; trocas: number }>
   >;
+  /** peso (t) informado em cada condição de pagamento, por mês */
+  loadPaymentWeights: (
+    clientId: string,
+  ) => Promise<Array<{ paymentId: string; month: string; toneladas: number }>>;
+  /** grava (ou remove, com null) o peso do mês usado no cálculo do pagamento */
+  savePaymentWeight: (args: {
+    paymentId: string;
+    clientId: string;
+    month: string;
+    toneladas: number | null;
+  }) => Promise<string | null>;
   /** relê a planilha de coletas publicada no app (volumes, cadência e histórico) */
   recarregarPlanilha: () => Promise<void>;
   /** envia uma planilha de atualização semanal e reaplica os números */
@@ -932,7 +943,7 @@ interface DataContextValue {
     durationMin: number,
   ) => void;
   deleteActivity: (id: string) => void;
-  saveClientPayment: (payment: ClientPayment) => void;
+  saveClientPayment: (payment: ClientPayment) => Promise<string | null>;
   deleteClientPayment: (id: string) => void;
   addInternalProspect: (
     dados: Omit<InternalProspect, "id" | "createdAt" | "createdBy" | "createdByName">,
@@ -2171,6 +2182,53 @@ export function DataProvider({ children }: { children: ReactNode }) {
       };
     });
   }, []);
+
+  /** pesos informados nas condições de pagamento (por condição e mês) */
+  const loadPaymentWeights = useCallback(async (clientId: string) => {
+    const { data, error } = await supabase
+      .from("client_payment_weights")
+      .select("payment_id, month, toneladas")
+      .eq("client_id", clientId);
+    if (error) {
+      console.warn("pesos das condições de pagamento:", error.message);
+      return [];
+    }
+    return (data ?? []).map((r) => {
+      const row = r as Record<string, unknown>;
+      return {
+        paymentId: String(row.payment_id ?? ""),
+        month: String(row.month ?? "").slice(0, 10),
+        toneladas: Number(row.toneladas ?? 0),
+      };
+    });
+  }, []);
+
+  /** grava o peso do mês de uma condição de pagamento (null remove o peso informado) */
+  const savePaymentWeight = useCallback(
+    async (args: { paymentId: string; clientId: string; month: string; toneladas: number | null }) => {
+      if (!uidRef.current) return "Faça login para informar o peso.";
+      if (args.toneladas == null) {
+        const { error } = await supabase
+          .from("client_payment_weights")
+          .delete()
+          .eq("payment_id", args.paymentId)
+          .eq("month", args.month);
+        return error ? error.message : null;
+      }
+      const { error } = await supabase.from("client_payment_weights").upsert(
+        {
+          payment_id: args.paymentId,
+          client_id: args.clientId,
+          month: args.month,
+          toneladas: args.toneladas,
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: "payment_id,month" },
+      );
+      return error ? error.message : null;
+    },
+    [],
+  );
 
   /** cria um cliente novo (ex.: prospecção) no estado e na nuvem quando for coordenador */
   const createClient = useCallback(
@@ -3537,35 +3595,32 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   /** cria ou atualiza uma condição de pagamento (coordenador) */
   const saveClientPayment = useCallback(
-    (payment: ClientPayment) => {
+    async (payment: ClientPayment) => {
       setAppState((prev) => ({
         ...prev,
         payments: prev.payments.some((p) => p.id === payment.id)
           ? prev.payments.map((p) => (p.id === payment.id ? payment : p))
           : [...prev.payments, payment],
       }));
-      if (!uidRef.current) return;
-      void supabase
-        .from("client_payments")
-        .upsert({
-          id: payment.id,
-          client_id: payment.clientId,
-          label: payment.label,
-          valor_a_pagar: payment.valor || null,
-          a_pagar_maquina: payment.maquina,
-          tipo_servico: payment.servico,
-          modalidade: payment.modalidade,
-          base_calculo: payment.base ?? null,
-          valor_unitario: payment.valorUnitario ?? null,
-        })
-        .then(({ error }) => {
-          if (error) {
-            console.error("salvar pagamento:", error.message);
-            toast.error("Não foi possível salvar o pagamento", { description: error.message });
-            return;
-          }
-          toast.success("Pagamento atualizado.");
-        });
+      if (!uidRef.current) return "Faça login para salvar o pagamento.";
+      const { error } = await supabase.from("client_payments").upsert({
+        id: payment.id,
+        client_id: payment.clientId,
+        label: payment.label,
+        valor_a_pagar: payment.valor || null,
+        a_pagar_maquina: payment.maquina,
+        tipo_servico: payment.servico,
+        modalidade: payment.modalidade,
+        base_calculo: payment.base ?? null,
+        valor_unitario: payment.valorUnitario ?? null,
+      });
+      if (error) {
+        console.error("salvar pagamento:", error.message);
+        toast.error("Não foi possível salvar o pagamento", { description: error.message });
+        return error.message;
+      }
+      toast.success("Pagamento atualizado.");
+      return null;
     },
     [setAppState],
   );
@@ -4031,6 +4086,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
     createClient,
     deleteClient,
     loadClientColetas,
+    loadPaymentWeights,
+    savePaymentWeight,
     recarregarPlanilha,
     enviarAtualizacaoPlanilha,
     podeAtualizarPlanilha:

@@ -24,16 +24,21 @@ export interface QuantidadeMes {
   cargas: number;
 }
 
-/** lê "R$ 50,00", "50,00", "50.00" ou "50" — devolve null quando não há número */
-export function parseValorUnitario(texto: string): number | null {
+/** lê "R$ 50,00", "50,00", "50.00", "78,5" ou "50" — null quando não há número */
+export function parseNumero(texto: string): number | null {
   if (!texto) return null;
-  const achado = String(texto).match(/\d+(?:\.\d{3})*(?:,\d{1,2})?|\.\d+/);
+  const achado = String(texto).match(/\d[\d.,]*/);
   if (!achado) return null;
-  const bruto = achado[0];
-  const numero = bruto.includes(",")
-    ? Number(bruto.replace(/\./g, "").replace(",", "."))
-    : Number(bruto);
+  let bruto = achado[0].replace(/[.,]+$/, "");
+  if (bruto.includes(",")) bruto = bruto.replace(/\./g, "").replace(",", ".");
+  else if ((bruto.match(/\./g) ?? []).length > 1) bruto = bruto.replace(/\./g, "");
+  const numero = Number(bruto);
   return Number.isFinite(numero) ? numero : null;
+}
+
+/** valor combinado por carga / m³ / tonelada, como está escrito no cadastro */
+export function parseValorUnitario(texto: string): number | null {
+  return parseNumero(texto);
 }
 
 /** quantidade que multiplica o valor unitário, conforme a base combinada */

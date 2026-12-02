@@ -3589,6 +3589,37 @@ export type Database = {
           },
         ]
       }
+      client_payment_weights: {
+        Row: {
+          client_id: string
+          month: string
+          payment_id: string
+          toneladas: number
+          updated_at: string
+        }
+        Insert: {
+          client_id: string
+          month: string
+          payment_id: string
+          toneladas: number
+          updated_at?: string
+        }
+        Update: {
+          client_id?: string
+          month?: string
+          payment_id?: string
+          toneladas?: number
+          updated_at?: string
+        }
+        Relationships: [
+          {
+            foreignKeyName: "client_payment_weights_payment_id_fkey"
+            columns: ["payment_id"]
+            referencedRelation: "client_payments"
+            referencedColumns: ["id"]
+          },
+        ]
+      }
       client_payments: {
         Row: {
           a_pagar_maquina: string | null

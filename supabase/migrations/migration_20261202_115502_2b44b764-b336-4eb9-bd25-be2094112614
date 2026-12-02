@@ -1,0 +1,1 @@
+delete from public.client_payment_weights where payment_id='pag-103' and month='2026-11-01' and toneladas=12.5;

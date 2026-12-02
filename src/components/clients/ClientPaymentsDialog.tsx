@@ -38,15 +38,18 @@ export function ClientPaymentsDialog({
   client: Client | null;
   onClose: () => void;
 }) {
-  const { state, loadClientColetas } = useData();
+  const { state, loadClientColetas, loadPaymentWeights } = useData();
   const [meses, setMeses] = useState<MesColetado[]>([]);
   const [mesEscolhido, setMesEscolhido] = useState("");
+  /** peso informado em cada condição, por mês ("pag|mês" -> toneladas) */
+  const [pesos, setPesos] = useState<Record<string, number>>({});
 
   const clientId = client?.id ?? "";
 
   useEffect(() => {
     setMeses([]);
     setMesEscolhido("");
+    setPesos({});
     if (!clientId) return;
     let ativo = true;
     void loadClientColetas(clientId).then((linhas) => {
@@ -55,10 +58,16 @@ export function ClientPaymentsDialog({
       setMeses(agrupado);
       setMesEscolhido(agrupado[0]?.mes ?? "");
     });
+    void loadPaymentWeights(clientId).then((lista) => {
+      if (!ativo) return;
+      const mapa: Record<string, number> = {};
+      for (const w of lista) mapa[`${w.paymentId}|${w.month}`] = w.toneladas;
+      setPesos(mapa);
+    });
     return () => {
       ativo = false;
     };
-  }, [clientId, loadClientColetas]);
+  }, [clientId, loadClientColetas, loadPaymentWeights]);
 
   const mes = useMemo(
     () => meses.find((m) => m.mes === mesEscolhido) ?? meses[0] ?? null,
@@ -68,9 +77,27 @@ export function ClientPaymentsDialog({
   if (!client) return null;
 
   const pagamentos = state.payments.filter((p) => p.clientId === client.id);
-  const total = mes
-    ? pagamentos.reduce((acc, p) => acc + (valorAPagarDoMes(p.base, p.valorUnitario, mes) ?? 0), 0)
-    : 0;
+  /** mês em uso na conferência: o escolhido ou, sem coletas, o mês corrente */
+  const mesVazio: MesColetado = {
+    mes: `${new Date().toISOString().slice(0, 7)}-01`,
+    volumeM3: 0,
+    toneladas: 0,
+    cargas: 0,
+  };
+  const mesVisao = mes ?? mesVazio;
+
+  /** quantidades do mês com o peso informado na condição (quando houver) */
+  const quantidadesDe = (p: (typeof pagamentos)[number]) => {
+    const base = mes ?? mesVazio;
+    if (p.base !== "tonelada") return base;
+    const peso = pesos[`${p.id}|${base.mes}`];
+    return peso != null ? { ...base, toneladas: peso } : base;
+  };
+
+  const total = pagamentos.reduce(
+    (acc, p) => acc + (valorAPagarDoMes(p.base, p.valorUnitario, quantidadesDe(p) ?? mesVazio) ?? 0),
+    0,
+  );
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -110,8 +137,11 @@ export function ClientPaymentsDialog({
             )}
 
             {pagamentos.map((p) => {
-              const calculado = mes ? valorAPagarDoMes(p.base, p.valorUnitario, mes) : null;
-              const quantidade = mes && p.base ? quantidadeDaBase(p.base, mes) : 0;
+              const quantidades = quantidadesDe(p);
+              const calculado = p.base
+                ? valorAPagarDoMes(p.base, p.valorUnitario, quantidades)
+                : null;
+              const quantidade = p.base ? quantidadeDaBase(p.base, quantidades) : 0;
               return (
                 <div key={p.id} className="space-y-2 rounded-lg border p-3 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
@@ -132,37 +162,35 @@ export function ClientPaymentsDialog({
                   </div>
                   {p.base && (
                     <div className="rounded-md bg-secondary/50 px-2 py-1.5 text-xs text-muted-foreground">
-                      {mes ? (
-                        calculado != null ? (
+                      {(() => {
+                        return calculado != null ? (
                           <>
-                            {rotuloMes(mes.mes)}: {formatarQuantidade(p.base, mes)} ×{" "}
+                            {rotuloMes(mesVisao.mes)}: {formatarQuantidade(p.base, quantidades)} ×{" "}
                             {formatarReais(p.valorUnitario ?? 0)} ={" "}
                             <b className="text-foreground">{formatarReais(calculado)}</b>
                           </>
                         ) : quantidade <= 0 ? (
                           <>
-                            {rotuloMes(mes.mes)}: sem{" "}
+                            {rotuloMes(mesVisao.mes)}: sem{" "}
                             {BASE_CALCULO_LABEL[p.base].replace("Por ", "").toLowerCase()} lançado no
                             mês.
                           </>
                         ) : (
                           <>
-                            {rotuloMes(mes.mes)}: {formatarQuantidade(p.base, mes)} lançados — valor
-                            por unidade não informado.
+                            {rotuloMes(mesVisao.mes)}: {formatarQuantidade(p.base, quantidades)}{" "}
+                            lançados — valor por unidade não informado.
                           </>
-                        )
-                      ) : (
-                        "Sem coletas lançadas para calcular."
-                      )}
+                        );
+                      })()}
                     </div>
                   )}
                 </div>
               );
             })}
 
-            {mes && total > 0 && (
+            {total > 0 && (
               <div className="flex items-center justify-between rounded-lg border bg-secondary/40 px-3 py-2 text-sm font-semibold">
-                <span>Total de {rotuloMes(mes.mes)}</span>
+                <span>Total de {rotuloMes(mesVisao.mes)}</span>
                 <span className="tabular-nums">{formatarReais(total)}</span>
               </div>
             )}

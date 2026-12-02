@@ -1,0 +1,22 @@
+create table if not exists public.client_payment_weights (
+  payment_id text not null references public.client_payments(id) on delete cascade,
+  client_id text not null,
+  month date not null,
+  toneladas numeric not null check (toneladas >= 0),
+  updated_at timestamp with time zone not null default now(),
+  primary key (payment_id, month)
+);
+
+alter table public.client_payment_weights enable row level security;
+
+drop policy if exists cpw_select on public.client_payment_weights;
+create policy cpw_select on public.client_payment_weights for select to authenticated using (true);
+
+drop policy if exists cpw_insert on public.client_payment_weights;
+create policy cpw_insert on public.client_payment_weights for insert to authenticated with check (public.is_coordenador());
+
+drop policy if exists cpw_update on public.client_payment_weights;
+create policy cpw_update on public.client_payment_weights for update to authenticated using (public.is_coordenador()) with check (public.is_coordenador());
+
+drop policy if exists cpw_delete on public.client_payment_weights;
+create policy cpw_delete on public.client_payment_weights for delete to authenticated using (public.is_coordenador());
