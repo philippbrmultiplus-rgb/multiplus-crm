@@ -271,6 +271,8 @@ function paymentFromRow(r: Record<string, any>): ClientPayment {
     maquina: r.a_pagar_maquina ?? null,
     servico: r.tipo_servico ?? null,
     modalidade: r.modalidade ?? null,
+    base: (r.base_calculo as ClientPayment["base"]) ?? null,
+    valorUnitario: r.valor_unitario != null ? Number(r.valor_unitario) : null,
   };
 }
 
@@ -866,7 +868,9 @@ interface DataContextValue {
   deleteClient: (id: string) => void;
   loadClientColetas: (
     clientId: string,
-  ) => Promise<Array<{ date: string; note: string; volume: number | null; trocas: number }>>;
+  ) => Promise<
+    Array<{ date: string; note: string; volume: number | null; toneladas: number | null; trocas: number }>
+  >;
   /** relê a planilha de coletas publicada no app (volumes, cadência e histórico) */
   recarregarPlanilha: () => Promise<void>;
   /** envia uma planilha de atualização semanal e reaplica os números */
@@ -2149,7 +2153,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const loadClientColetas = useCallback(async (clientId: string) => {
     const { data, error } = await supabase
       .from("coletas")
-      .select("collect_date, note, volume_m3, trocas")
+      .select("collect_date, note, volume_m3, toneladas, trocas")
       .eq("client_id", clientId)
       .order("collect_date", { ascending: false });
     if (error) {
@@ -2162,6 +2166,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         date: String(row.collect_date ?? ""),
         note: (row.note as string) ?? "",
         volume: row.volume_m3 != null ? Number(row.volume_m3) : null,
+        toneladas: row.toneladas != null ? Number(row.toneladas) : null,
         trocas: Number(row.trocas ?? 1) || 1,
       };
     });
@@ -3550,6 +3555,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
           a_pagar_maquina: payment.maquina,
           tipo_servico: payment.servico,
           modalidade: payment.modalidade,
+          base_calculo: payment.base ?? null,
+          valor_unitario: payment.valorUnitario ?? null,
         })
         .then(({ error }) => {
           if (error) {
@@ -3906,6 +3913,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
           a_pagar_maquina: p.maquina,
           tipo_servico: p.servico,
           modalidade: p.modalidade,
+          base_calculo: p.base ?? null,
+          valor_unitario: p.valorUnitario ?? null,
         })),
       );
       void supabase.from("settings").upsert(settingsToRow(next.settings));

@@ -67,6 +67,18 @@ import { useIsMobile } from "@/hooks/use-mobile";
 import { useStickyState } from "@/hooks/use-sticky-state";
 import { LeafletMap } from "@/components/map/LeafletMap";
 import { cadenceLabel } from "@/lib/cadence";
+import {
+  BASE_CALCULO_LABEL,
+  BASE_CALCULO_UNIDADE,
+  formatarQuantidade,
+  formatarReais,
+  parseValorUnitario,
+  quantidadeDaBase,
+  quantidadesPorMes,
+  rotuloMes,
+  valorAPagarDoMes,
+  type MesColetado,
+} from "@/lib/pagamento";
 import { agruparCidades, cidadeKey, formatDateBR, formatKm, formatM3, formatNumero, mesLabel } from "@/lib/geo";
 import { SEGMENTOS_LOGISTICOS } from "@/lib/segmentos";
 import {
@@ -98,7 +110,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import type { Client, ClientNote, Visit } from "@/lib/types";
+import type { BaseCalculo, Client, ClientNote, Visit } from "@/lib/types";
 
 const PROSPECTA = "__prospecao__";
 /** rótulo usado quando o cliente não tem segmento comercial */
@@ -1143,7 +1155,7 @@ function EditClientDialog({
   onClose: () => void;
   onSave: (patch: Partial<Client>) => void;
 }) {
-  const { state, updateClient, saveClientPayment, deleteClientPayment } = useData();
+  const { state, updateClient, saveClientPayment, deleteClientPayment, loadClientColetas } = useData();
   const [name, setName] = useState(client?.name ?? "");
   const [address, setAddress] = useState(client?.address ?? "");
   const [city, setCity] = useState(client?.city ?? "");
@@ -1180,6 +1192,10 @@ function EditClientDialog({
     servico: string;
     modalidade: string;
     maquina: string;
+    /** por carga, por m³ ou por tonelada */
+    base: BaseCalculo | "";
+    /** valor pago por carga/m³/tonelada (texto do formulário) */
+    valorUnitario: string;
   };
   const [pagamentos, setPagamentos] = useState<PagamentoDraft[]>(() =>
     client
@@ -1192,10 +1208,34 @@ function EditClientDialog({
             servico: p.servico ?? "",
             modalidade: p.modalidade ?? "",
             maquina: p.maquina ?? "",
+            base: p.base ?? "",
+            valorUnitario: p.valorUnitario != null ? String(p.valorUnitario).replace(".", ",") : "",
           }))
       : [],
   );
   const [removidos, setRemovidos] = useState<string[]>([]);
+  const [meses, setMeses] = useState<MesColetado[]>([]);
+  const [mesEscolhido, setMesEscolhido] = useState("");
+
+  // volume/peso/cargas lançados por mês — base do valor a pagar
+  useEffect(() => {
+    if (!client) {
+      setMeses([]);
+      return;
+    }
+    let ativo = true;
+    void loadClientColetas(client.id).then((linhas) => {
+      if (!ativo) return;
+      const agrupado = quantidadesPorMes(linhas);
+      setMeses(agrupado);
+      setMesEscolhido(agrupado[0]?.mes ?? "");
+    });
+    return () => {
+      ativo = false;
+    };
+  }, [client, loadClientColetas]);
+
+  const mesAtual = meses.find((m) => m.mes === mesEscolhido) ?? meses[0] ?? null;
 
   const SEG_NONE = "__none__";
   const segOptions = useMemo(
@@ -1221,6 +1261,8 @@ function EditClientDialog({
         servico: "",
         modalidade: "",
         maquina: "",
+        base: "",
+        valorUnitario: "",
       },
     ]);
 
@@ -1235,14 +1277,23 @@ function EditClientDialog({
     const originais = new Map(state.payments.map((p) => [p.id, p]));
     for (const p of pagamentos) {
       const antes = originais.get(p.id);
-      const vazio = !p.valor.trim() && !p.servico.trim() && !p.modalidade.trim() && !p.maquina.trim();
+      const vazio =
+        !p.valor.trim() &&
+        !p.servico.trim() &&
+        !p.modalidade.trim() &&
+        !p.maquina.trim() &&
+        !p.base &&
+        !p.valorUnitario.trim();
       if (!antes && vazio) continue;
+      const valorUnitarioNum = parseValorUnitario(p.valorUnitario);
       const mudou =
         !antes ||
         (antes.valor ?? "") !== p.valor ||
         (antes.servico ?? "") !== p.servico ||
         (antes.modalidade ?? "") !== p.modalidade ||
-        (antes.maquina ?? "") !== p.maquina;
+        (antes.maquina ?? "") !== p.maquina ||
+        (antes.base ?? null) !== (p.base || null) ||
+        (antes.valorUnitario ?? null) !== valorUnitarioNum;
       if (!mudou) continue;
       saveClientPayment({
         id: p.id,
@@ -1252,6 +1303,8 @@ function EditClientDialog({
         servico: p.servico || null,
         modalidade: p.modalidade || null,
         maquina: p.maquina || null,
+        base: p.base || null,
+        valorUnitario: valorUnitarioNum,
       });
     }
     onSave({
@@ -1433,6 +1486,23 @@ function EditClientDialog({
               <Plus className="mr-1.5 h-3.5 w-3.5" /> Adicionar
             </Button>
           </div>
+          {meses.length > 0 && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs text-muted-foreground">Mês do lançamento usado no cálculo</span>
+              <Select value={mesAtual?.mes ?? ""} onValueChange={setMesEscolhido}>
+                <SelectTrigger className="h-8 w-40">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {meses.map((m) => (
+                    <SelectItem key={m.mes} value={m.mes}>
+                      {rotuloMes(m.mes)} — {formatarQuantidade("m3", m)}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
           {pagamentos.length === 0 && (
             <p className="text-xs text-muted-foreground">
               Nenhuma condição registrada. Use “Adicionar” para lançar como o cliente paga.
@@ -1488,7 +1558,56 @@ function EditClientDialog({
                     placeholder="Não · Sim · R$440,00 (fixo)"
                   />
                 </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Base do cálculo</Label>
+                  <Select
+                    value={p.base || "__none__"}
+                    onValueChange={(v) =>
+                      atualizarPagamento(p.id, { base: (v === "__none__" ? "" : v) as BaseCalculo })
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Valor fechado" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__none__">Valor fechado (não calcular)</SelectItem>
+                      <SelectItem value="carga">Por carga</SelectItem>
+                      <SelectItem value="m3">Por m³</SelectItem>
+                      <SelectItem value="tonelada">Por tonelada</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">
+                    {p.base ? `Valor ${BASE_CALCULO_UNIDADE[p.base]}` : "Valor por unidade"}
+                  </Label>
+                  <Input
+                    inputMode="decimal"
+                    value={p.valorUnitario}
+                    disabled={!p.base}
+                    onChange={(e) => atualizarPagamento(p.id, { valorUnitario: e.target.value })}
+                    placeholder={p.base ? "R$ 50,00" : "escolha a base primeiro"}
+                  />
+                </div>
               </div>
+              {p.base && (
+                <p className="rounded-md bg-secondary/50 px-2 py-1.5 text-xs text-muted-foreground">
+                  {(() => {
+                    const base = p.base as BaseCalculo;
+                    if (!mesAtual) return "Sem coletas lançadas para este cliente.";
+                    const unitario = parseValorUnitario(p.valorUnitario);
+                    const quantidade = quantidadeDaBase(base, mesAtual);
+                    const valor = valorAPagarDoMes(base, unitario, mesAtual);
+                    if (!unitario) {
+                      return `${rotuloMes(mesAtual.mes)}: ${formatarQuantidade(base, mesAtual)} lançados — informe o valor para calcular.`;
+                    }
+                    if (quantidade <= 0) {
+                      return `${rotuloMes(mesAtual.mes)}: sem ${BASE_CALCULO_UNIDADE[base].replace("por ", "")} lançado no mês.`;
+                    }
+                    return `${rotuloMes(mesAtual.mes)}: ${formatarQuantidade(base, mesAtual)} × ${formatarReais(unitario)} = ${formatarReais(valor ?? 0)}`;
+                  })()}
+                </p>
+              )}
             </div>
           ))}
 

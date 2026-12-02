@@ -1,0 +1,23 @@
+alter table public.client_payments add column if not exists base_calculo text;
+alter table public.client_payments add column if not exists valor_unitario numeric;
+
+alter table public.client_payments drop constraint if exists client_payments_base_calculo_check;
+alter table public.client_payments
+  add constraint client_payments_base_calculo_check
+  check (base_calculo is null or base_calculo in ('carga','m3','tonelada'));
+
+update public.client_payments set base_calculo = case
+    when modalidade ilike '%tonelada%' then 'tonelada'
+    when modalidade ilike '%m³%' or lower(trim(modalidade)) in ('m3','m³') then 'm3'
+    when modalidade ilike '%viagem%' or modalidade ilike '%carga%' then 'carga'
+    else null
+  end
+where base_calculo is null;
+
+update public.client_payments
+set valor_unitario = nullif(
+      replace(replace(regexp_replace(valor_a_pagar, '[^0-9.,]', '', 'g'), '.', ''), ',', '.'),
+      ''
+    )::numeric
+where valor_unitario is null
+  and valor_a_pagar ~ '^[[:space:]]*R\$[[:space:]]*[0-9][0-9.,]*[[:space:]]*$';

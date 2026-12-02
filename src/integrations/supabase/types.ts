@@ -3592,6 +3592,7 @@ export type Database = {
       client_payments: {
         Row: {
           a_pagar_maquina: string | null
+          base_calculo: string | null
           client_id: string | null
           created_at: string
           id: string
@@ -3599,9 +3600,11 @@ export type Database = {
           modalidade: string | null
           tipo_servico: string | null
           valor_a_pagar: string | null
+          valor_unitario: number | null
         }
         Insert: {
           a_pagar_maquina?: string | null
+          base_calculo?: string | null
           client_id?: string | null
           created_at?: string
           id: string
@@ -3609,9 +3612,11 @@ export type Database = {
           modalidade?: string | null
           tipo_servico?: string | null
           valor_a_pagar?: string | null
+          valor_unitario?: number | null
         }
         Update: {
           a_pagar_maquina?: string | null
+          base_calculo?: string | null
           client_id?: string | null
           created_at?: string
           id?: string
@@ -3619,6 +3624,7 @@ export type Database = {
           modalidade?: string | null
           tipo_servico?: string | null
           valor_a_pagar?: string | null
+          valor_unitario?: number | null
         }
         Relationships: [
           {
@@ -4446,39 +4452,6 @@ export type Database = {
         }
         Relationships: []
       }
-      messages_2026_11_28: {
-        Row: {
-          event: string | null
-          extension: string
-          id: string
-          inserted_at: string
-          payload: Json | null
-          private: boolean | null
-          topic: string
-          updated_at: string
-        }
-        Insert: {
-          event?: string | null
-          extension: string
-          id?: string
-          inserted_at?: string
-          payload?: Json | null
-          private?: boolean | null
-          topic: string
-          updated_at?: string
-        }
-        Update: {
-          event?: string | null
-          extension?: string
-          id?: string
-          inserted_at?: string
-          payload?: Json | null
-          private?: boolean | null
-          topic?: string
-          updated_at?: string
-        }
-        Relationships: []
-      }
       messages_2026_11_29: {
         Row: {
           event: string | null
@@ -4645,6 +4618,39 @@ export type Database = {
         Relationships: []
       }
       messages_2026_12_04: {
+        Row: {
+          event: string | null
+          extension: string
+          id: string
+          inserted_at: string
+          payload: Json | null
+          private: boolean | null
+          topic: string
+          updated_at: string
+        }
+        Insert: {
+          event?: string | null
+          extension: string
+          id?: string
+          inserted_at?: string
+          payload?: Json | null
+          private?: boolean | null
+          topic: string
+          updated_at?: string
+        }
+        Update: {
+          event?: string | null
+          extension?: string
+          id?: string
+          inserted_at?: string
+          payload?: Json | null
+          private?: boolean | null
+          topic?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      messages_2026_12_05: {
         Row: {
           event: string | null
           extension: string

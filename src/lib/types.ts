@@ -252,6 +252,9 @@ export interface MonthlyVolume {
   toneladas?: number | null;
 }
 
+/** como o valor pago ao cliente é medido */
+export type BaseCalculo = "carga" | "m3" | "tonelada";
+
 /** condições de pagamento acertadas com o cliente (planilha de pagamentos) */
 export interface ClientPayment {
   id: string;
@@ -267,6 +270,10 @@ export interface ClientPayment {
   servico: string | null;
   /** modalidade: "Fechamento mensal", "Coletou pagou", "Antecipação de 3 cargas"… */
   modalidade: string | null;
+  /** base do cálculo: por carga, por m³ ou por tonelada (null = valor fechado) */
+  base?: BaseCalculo | null;
+  /** valor pago por carga / m³ / tonelada, conforme a base */
+  valorUnitario?: number | null;
 }
 
 /** cadência de troca de um cliente: média de dias entre coletas (planilha de cadência) */
