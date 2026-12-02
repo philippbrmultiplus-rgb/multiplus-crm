@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import {
+  Calculator,
   CalendarDays,
   ChevronDown,
   Clock,
@@ -1677,27 +1678,61 @@ function EditClientDialog({
                   </div>
                 )}
               </div>
-              {p.base && (
-                <p className="rounded-md bg-secondary/50 px-2 py-1.5 text-xs text-muted-foreground">
-                  {(() => {
-                    const base = p.base as BaseCalculo;
-                    const quantidades = quantidadesComPeso(p);
-                    const unitario = parseValorUnitario(p.valorUnitario);
-                    const quantidade = quantidadeDaBase(base, quantidades);
-                    const valor = valorAPagarDoMes(base, unitario, quantidades);
-                    if (!unitario) {
-                      return `${rotuloMes(mesCalculo.mes)}: ${formatarQuantidade(base, quantidades)} lançados — informe o valor para calcular.`;
-                    }
-                    if (base === "tonelada" && quantidade <= 0) {
-                      return `${rotuloMes(mesCalculo.mes)}: informe o peso do mês para calcular o valor.`;
-                    }
-                    if (quantidade <= 0) {
-                      return `${rotuloMes(mesCalculo.mes)}: sem ${BASE_CALCULO_UNIDADE[base].replace("por ", "")} lançado no mês.`;
-                    }
-                    return `${rotuloMes(mesCalculo.mes)}: ${formatarQuantidade(base, quantidades)} × ${formatarReais(unitario)} = ${formatarReais(valor ?? 0)}`;
-                  })()}
-                </p>
-              )}
+              {p.base &&
+                (() => {
+                  const base = p.base as BaseCalculo;
+                  const quantidades = quantidadesComPeso(p);
+                  const unitario = parseValorUnitario(p.valorUnitario);
+                  const quantidade = quantidadeDaBase(base, quantidades);
+                  const valor = valorApagarDoMes(base, unitario, quantidades);
+
+                  // valor fechado: quadrante com a base e o total a pagar do mês
+                  if (valor != null && unitario != null) {
+                    return (
+                      <div className="rounded-lg border border-primary/30 bg-primary/5 p-3">
+                        <div className="flex flex-wrap items-end justify-between gap-3">
+                          <div className="space-y-1">
+                            <span className="block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                              Base do cálculo
+                            </span>
+                            <span className="flex items-center gap-1.5 text-sm font-semibold">
+                              <Calculator className="h-3.5 w-3.5 text-primary" />
+                              {BASE_CALCULO_LABEL[base]}
+                              <span className="font-normal text-muted-foreground">
+                                · {rotuloMes(mesCalculo.mes)}
+                              </span>
+                            </span>
+                            <span className="block text-xs text-muted-foreground">
+                              {formatarQuantidade(base, quantidades)} × {formatarReais(unitario)}
+                            </span>
+                          </div>
+                          <div className="text-right">
+                            <span className="block text-[11px] font-medium uppercase tracking-wide text-muted-foreground">
+                              Total a pagar
+                            </span>
+                            <span className="block text-2xl font-semibold tabular-nums text-primary">
+                              {formatarReais(valor)}
+                            </span>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  // ainda falta informação: explica o que precisa ser preenchido
+                  const aviso = !unitario
+                    ? `${rotuloMes(mesCalculo.mes)}: ${formatarQuantidade(base, quantidades)} lançados — informe o valor para calcular.`
+                    : base === "tonelada" && quantidade <= 0
+                      ? `${rotuloMes(mesCalculo.mes)}: informe o peso do mês para calcular o valor.`
+                      : quantidade <= 0
+                        ? `${rotuloMes(mesCalculo.mes)}: sem ${BASE_CALCULO_UNIDADE[base].replace("por ", "")} lançado no mês.`
+                        : `${rotuloMes(mesCalculo.mes)}: ${formatarQuantidade(base, quantidades)} × ${formatarReais(unitario ?? 0)}`;
+                  return (
+                    <p className="rounded-md bg-secondary/50 px-2 py-1.5 text-xs text-muted-foreground">
+                      {aviso}
+                    </p>
+                  );
+                })()}
             </div>
           ))}
 
