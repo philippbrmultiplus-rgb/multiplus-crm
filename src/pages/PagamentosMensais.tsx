@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -34,7 +35,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useData } from "@/lib/DataContext";
-import { formatDateBR, formatM3, mesLabel } from "@/lib/geo";
+import { formatDateBR, formatM3, MESES, mesLabel } from "@/lib/geo";
 import { formatarReais, parseNumero } from "@/lib/pagamento";
 import type { BaseCalculo, Client, ClientPayment, CondicaoPagamento } from "@/lib/types";
 
@@ -108,6 +109,19 @@ function condicaoEfetiva(p: ClientPayment, cliente: Client): CondicaoPagamento |
 
 const numero = (v: number, casas = 2) =>
   v.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: casas });
+
+/** equivalente com duas casas fixas (1,00 / 0,54) */
+const numeroFixo = (v: number) =>
+  v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+const DIAS_CURTOS = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
+
+/** "03/11/2026 ter" */
+function dataComDiaSemana(iso: string): string {
+  const [ano, mesNum, dia] = iso.split("-").map(Number);
+  const d = new Date(ano, (mesNum || 1) - 1, dia || 1);
+  return `${formatDateBR(iso)} ${DIAS_CURTOS[d.getDay()] ?? ""}`.trim();
+}
 
 const arredondar = (v: number) => Math.round(v * 100) / 100;
 
@@ -196,6 +210,7 @@ export default function PagamentosMensais() {
   const mesAtual = useRef(mes);
   const [carregando, setCarregando] = useState(true);
   const [filtro, setFiltro] = useState<FiltroForma>("fechamento_mensal");
+  const [linhaDetalhe, setLinhaDetalhe] = useState<LinhaPagamento | null>(null);
 
   useEffect(() => {
     let ativo = true;
@@ -256,6 +271,7 @@ export default function PagamentosMensais() {
     const linhas: LinhaPagamento[] = [];
     const receber: ReceberLinha[] = [];
     const detalhados: DetalheCliente[] = [];
+    const diasPorLinha: Record<string, DetalheDia[]> = {};
     const comPagamentoUsavel = new Set<string>();
     const comReceber = new Set<string>();
     /** clientes que já têm alguma condição de pagamento cadastrada (mesmo incompleta) */
@@ -322,29 +338,33 @@ export default function PagamentosMensais() {
       };
       linhas.push(registro);
 
-      // antecipação e trocou/pagou: detalha cada dia de carga do mês
+      // detalhamento dia a dia do mês (usado no clique da coluna Cargas)
+      const porDia = new Map<string, { cargas: number; volumeM3: number }>();
+      for (const c of cargasPorCliente.get(p.clientId) ?? []) {
+        if (c.volumeM3 <= 0) continue;
+        const atual = porDia.get(c.date) ?? { cargas: 0, volumeM3: 0 };
+        atual.cargas += c.cargas;
+        atual.volumeM3 += c.volumeM3;
+        porDia.set(c.date, atual);
+      }
+      const diasDoMes: DetalheDia[] = [...porDia.entries()]
+        .sort(([a], [b]) => (a < b ? -1 : 1))
+        .map(([dia, d]) => {
+          const equivalente = capacidade > 0 ? arredondar(d.volumeM3 / capacidade) : 0;
+          let valorDia: number | null;
+          if (p.base === "carga") {
+            valorDia =
+              capacidade > 0 ? arredondar((d.volumeM3 / capacidade) * valorUnitario) : null;
+          } else if (p.base === "m3") valorDia = arredondar(d.volumeM3 * valorUnitario);
+          else valorDia = null;
+          return { dia, cargas: d.cargas, volumeM3: d.volumeM3, equivalente, valor: valorDia };
+        });
+      diasPorLinha[p.id] = diasDoMes;
+
+      // antecipação e trocou/pagou: usa o mesmo detalhamento, carga por carga
       if (condicao === "antecipacao" || condicao === "trocou_pagou") {
-        const porDia = new Map<string, { cargas: number; volumeM3: number }>();
-        for (const c of cargasPorCliente.get(p.clientId) ?? []) {
-          const atual = porDia.get(c.date) ?? { cargas: 0, volumeM3: 0 };
-          atual.cargas += c.cargas;
-          atual.volumeM3 += c.volumeM3;
-          porDia.set(c.date, atual);
-        }
-        const dias: DetalheDia[] = [...porDia.entries()]
-          .sort(([a], [b]) => (a < b ? -1 : 1))
-          .map(([dia, d]) => {
-            const equivalente = capacidade > 0 ? arredondar(d.volumeM3 / capacidade) : 0;
-            let valorDia: number | null;
-            if (p.base === "carga") {
-              valorDia =
-                capacidade > 0 ? arredondar((d.volumeM3 / capacidade) * valorUnitario) : null;
-            } else if (p.base === "m3") valorDia = arredondar(d.volumeM3 * valorUnitario);
-            else valorDia = null;
-            return { dia, cargas: d.cargas, volumeM3: d.volumeM3, equivalente, valor: valorDia };
-          });
-        const totalDiario = dias.some((d) => d.valor != null)
-          ? arredondar(dias.reduce((acc, d) => acc + (d.valor ?? 0), 0))
+        const totalDiario = diasDoMes.some((d) => d.valor != null)
+          ? arredondar(diasDoMes.reduce((acc, d) => acc + (d.valor ?? 0), 0))
           : null;
         // a lista usa o mesmo total do detalhamento, carga por carga
         if (totalDiario != null) registro.valor = totalDiario;
@@ -358,11 +378,11 @@ export default function PagamentosMensais() {
           base: p.base,
           valorUnitario,
           quantidadeAntecipada: p.quantidadeAntecipada ?? null,
-          totalCargas: dias.reduce((acc, d) => acc + d.cargas, 0),
-          totalM3: arredondar(dias.reduce((acc, d) => acc + d.volumeM3, 0)),
-          totalEquivalente: arredondar(dias.reduce((acc, d) => acc + d.equivalente, 0)),
+          totalCargas: diasDoMes.reduce((acc, d) => acc + d.cargas, 0),
+          totalM3: arredondar(diasDoMes.reduce((acc, d) => acc + d.volumeM3, 0)),
+          totalEquivalente: arredondar(diasDoMes.reduce((acc, d) => acc + d.equivalente, 0)),
           totalValor,
-          dias,
+          dias: diasDoMes,
         });
       }
     }
@@ -425,6 +445,7 @@ export default function PagamentosMensais() {
       fechamento,
       conferir,
       detalhados,
+      diasPorLinha,
       receber,
       semDados,
       totalFechamento,
@@ -464,6 +485,35 @@ export default function PagamentosMensais() {
     () => arredondar(lista.reduce((acc, l) => acc + l.volumeM3, 0)),
     [lista],
   );
+
+  /** dados do modal aberto ao clicar no número da coluna Cargas */
+  const detalheCargas = useMemo(() => {
+    if (!linhaDetalhe) return null;
+    const dias = dados.diasPorLinha[linhaDetalhe.paymentId] ?? [];
+    const totalCargas = dias.reduce((acc, d) => acc + d.cargas, 0);
+    const totalVolume = arredondar(dias.reduce((acc, d) => acc + d.volumeM3, 0));
+    const totalEquivalente = arredondar(dias.reduce((acc, d) => acc + d.equivalente, 0));
+    const totalValor = dias.some((d) => d.valor != null)
+      ? arredondar(dias.reduce((acc, d) => acc + (d.valor ?? 0), 0))
+      : linhaDetalhe.valor;
+    const [ano, mesNum] = mes.split("-").map(Number);
+    const explicacao =
+      linhaDetalhe.base === "carga"
+        ? `Quantidade de cargas = soma das trocas com volume de material no mês. Cada troca de caçamba conta uma carga; quando o volume sai menor que a carga cheia (${numero(linhaDetalhe.capacidade, 0)} m³), o valor é proporcional ao volume.`
+        : linhaDetalhe.base === "m3"
+          ? `Quantidade de cargas = soma das trocas com volume de material no mês. Nesta condição por m³, o valor do dia é o volume que entrou × ${formatarReais(linhaDetalhe.valorUnitario)} por m³.`
+          : `Quantidade de cargas = soma das trocas com volume de material no mês. Nesta condição por tonelada, o valor usa o peso informado no mês × ${formatarReais(linhaDetalhe.valorUnitario)} por tonelada; por isso o valor não é aberto por dia.`;
+    return {
+      linha: linhaDetalhe,
+      dias,
+      totalCargas,
+      totalVolume,
+      totalEquivalente,
+      totalValor,
+      explicacao,
+      mesPorExtenso: `${MESES[(mesNum || 1) - 1] ?? mes}${ano ? `/${ano}` : ""}`,
+    };
+  }, [linhaDetalhe, dados.diasPorLinha, mes]);
 
   const rotuloFiltro =
     filtro === "fechamento_mensal"
@@ -934,9 +984,15 @@ export default function PagamentosMensais() {
                         {l.servico}
                       </TableCell>
                       <TableCell className="whitespace-nowrap px-2 py-1 text-right">
-                        <span className="text-xs font-semibold tabular-nums">
+                        <button
+                          type="button"
+                          onClick={() => setLinhaDetalhe(l)}
+                          title="Ver as cargas do mês"
+                          aria-label={`Ver as cargas de ${l.cliente} em ${mesLabel(mesIso)}`}
+                          className="rounded-sm text-xs font-semibold tabular-nums text-primary underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1"
+                        >
                           {numero(l.cargas)}
-                        </span>
+                        </button>
                         <span className="block text-[10px] font-normal text-muted-foreground">
                           = {numero(l.cargas)} de {numero(l.capacidade, 0)} m³
                         </span>
@@ -1314,6 +1370,123 @@ export default function PagamentosMensais() {
           </CardContent>
         </Card>
       )}
+
+      <Dialog
+        open={!!detalheCargas}
+        onOpenChange={(aberto) => {
+          if (!aberto) setLinhaDetalhe(null);
+        }}
+      >
+        <DialogContent className="max-h-[calc(100dvh-2.5rem)] max-w-3xl overflow-y-auto p-6">
+          {detalheCargas && (
+            <>
+              <div className="space-y-2 pr-8">
+                <DialogTitle className="text-2xl font-semibold leading-tight">
+                  {detalheCargas.linha.cliente}
+                </DialogTitle>
+                <DialogDescription className="text-sm">
+                  Cargas de {detalheCargas.mesPorExtenso} · {detalheCargas.totalCargas} carga
+                  {detalheCargas.totalCargas === 1 ? "" : "s"} ·{" "}
+                  {formatM3(detalheCargas.totalVolume)} m³ ·{" "}
+                  {formatarReais(detalheCargas.linha.valorUnitario)} por{" "}
+                  {BASE_LABEL[detalheCargas.linha.base]} · total{" "}
+                  <strong className="font-semibold text-foreground">
+                    {detalheCargas.totalValor != null
+                      ? formatarReais(detalheCargas.totalValor)
+                      : "a conferir"}
+                  </strong>
+                </DialogDescription>
+              </div>
+
+              <div className="overflow-hidden rounded-lg border">
+                <Table>
+                  <TableHeader>
+                    <TableRow className="bg-primary hover:bg-primary">
+                      {["Data", "Volume", "Trocas", "Equivalente", "Valor"].map((t, i) => (
+                        <TableHead
+                          key={t}
+                          className={`h-10 px-3 text-[11px] font-semibold uppercase tracking-wide text-primary-foreground ${
+                            i === 1 || i === 2 ? "text-center" : ""
+                          } ${i > 2 ? "text-right" : ""}`}
+                        >
+                          {t}
+                        </TableHead>
+                      ))}
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {detalheCargas.dias.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={5} className="py-6 text-center text-sm text-muted-foreground">
+                          Sem cargas com volume neste mês.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      detalheCargas.dias.map((dia) => (
+                        <TableRow key={dia.dia}>
+                          <TableCell className="whitespace-nowrap px-3 py-2 text-sm">
+                            {dataComDiaSemana(dia.dia)}
+                          </TableCell>
+                          <TableCell className="px-3 py-2 text-center text-sm tabular-nums">
+                            {formatM3(dia.volumeM3)} m³
+                          </TableCell>
+                          <TableCell className="px-3 py-2 text-center text-sm tabular-nums">
+                            {dia.cargas}
+                          </TableCell>
+                          <TableCell className="px-3 py-2 text-right text-sm tabular-nums">
+                            {numeroFixo(dia.equivalente)}
+                          </TableCell>
+                          <TableCell className="px-3 py-2 text-right text-sm tabular-nums">
+                            {dia.valor != null ? formatarReais(dia.valor) : "—"}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                    <TableRow className="bg-secondary/50 hover:bg-secondary/50">
+                      <TableCell className="px-3 py-2 text-sm font-semibold">
+                        {detalheCargas.dias.length} dia(s)
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-center text-sm font-semibold tabular-nums">
+                        {formatM3(detalheCargas.totalVolume)} m³
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-center text-sm font-semibold tabular-nums">
+                        {detalheCargas.totalCargas}
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-right text-sm font-semibold tabular-nums">
+                        {numeroFixo(detalheCargas.totalEquivalente)}
+                      </TableCell>
+                      <TableCell className="px-3 py-2 text-right text-sm font-bold tabular-nums">
+                        {detalheCargas.totalValor != null
+                          ? formatarReais(detalheCargas.totalValor)
+                          : "a conferir"}
+                      </TableCell>
+                    </TableRow>
+                  </TableBody>
+                </Table>
+              </div>
+
+              <p className="text-sm leading-relaxed text-muted-foreground">
+                {detalheCargas.explicacao}
+              </p>
+
+              <div className="space-y-1 text-sm">
+                <p>
+                  <span className="text-muted-foreground">Forma de pagamento: </span>
+                  <span className="font-semibold">
+                    {CONDICAO_LABEL[detalheCargas.linha.condicao]}
+                  </span>
+                </p>
+                <p>
+                  <span className="text-muted-foreground">Vencimento: </span>
+                  <span className="font-semibold">
+                    {formatDateBR(detalheCargas.linha.vencimento)}
+                  </span>
+                </p>
+              </div>
+            </>
+          )}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
