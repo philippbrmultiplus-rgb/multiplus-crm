@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
   CreditCard,
-  Download,
+  FileSpreadsheet,
   FileWarning,
   HandCoins,
   Loader2,
@@ -13,9 +13,11 @@ import {
   Truck,
   Wallet,
 } from "lucide-react";
+import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -32,9 +34,8 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useData } from "@/lib/DataContext";
-import { baixarArquivo } from "@/lib/contrato";
 import { formatDateBR, formatM3, mesLabel } from "@/lib/geo";
-import { formatarReais } from "@/lib/pagamento";
+import { formatarReais, parseNumero } from "@/lib/pagamento";
 import type { BaseCalculo, Client, ClientPayment, CondicaoPagamento } from "@/lib/types";
 
 /** capacidade da caçamba cheia usada como referência de carga (Roll On padrão) */
@@ -173,7 +174,10 @@ interface ReceberLinha {
 type FiltroForma = "fechamento_mensal" | "antecipacao" | "todas";
 
 export default function PagamentosMensais() {
-  const { state, carregarColetasDetalheDoMes, carregarPesosDoMes } = useData();
+  const { state, role, carregarColetasDetalheDoMes, carregarPesosDoMes, savePaymentWeight } =
+    useData();
+  /** só o coordenador pode gravar o peso do mês (regra também aplicada no banco) */
+  const podeEditarPeso = role === "coordenador";
   const [mes, setMes] = useState(mesFechado);
   const [coletas, setColetas] = useState<
     Array<{
@@ -186,6 +190,10 @@ export default function PagamentosMensais() {
     }>
   >([]);
   const [pesos, setPesos] = useState<Record<string, number>>({});
+  const [pesosTexto, setPesosTexto] = useState<Record<string, string>>({});
+  const [salvandoPeso, setSalvandoPeso] = useState<Record<string, boolean>>({});
+  const pesosSalvos = useRef<Record<string, number>>({});
+  const mesAtual = useRef(mes);
   const [carregando, setCarregando] = useState(true);
   const [filtro, setFiltro] = useState<FiltroForma>("fechamento_mensal");
 
@@ -195,10 +203,18 @@ export default function PagamentosMensais() {
     void Promise.all([carregarColetasDetalheDoMes(mes), carregarPesosDoMes(mes)]).then(
       ([linhasColetas, listaPesos]) => {
         if (!ativo) return;
+        mesAtual.current = mes;
         setColetas(linhasColetas);
         const mapa: Record<string, number> = {};
-        for (const p of listaPesos) mapa[p.paymentId] = p.toneladas;
+        const texto: Record<string, string> = {};
+        for (const p of listaPesos) {
+          mapa[p.paymentId] = p.toneladas;
+          texto[p.paymentId] = p.toneladas.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+        }
+        pesosSalvos.current = mapa;
         setPesos(mapa);
+        setPesosTexto(texto);
+        setSalvandoPeso({});
         setCarregando(false);
       },
     );
@@ -327,11 +343,13 @@ export default function PagamentosMensais() {
             else valorDia = null;
             return { dia, cargas: d.cargas, volumeM3: d.volumeM3, equivalente, valor: valorDia };
           });
-        const totalValor = dias.some((d) => d.valor != null)
+        const totalDiario = dias.some((d) => d.valor != null)
           ? arredondar(dias.reduce((acc, d) => acc + (d.valor ?? 0), 0))
           : null;
         // a lista usa o mesmo total do detalhamento, carga por carga
-        registro.valor = totalValor;
+        if (totalDiario != null) registro.valor = totalDiario;
+        // por tonelada o peso é do mês, não do dia: usa o total mensal
+        const totalValor = totalDiario ?? (p.base === "tonelada" ? registro.valor : null);
         detalhados.push({
           paymentId: p.id,
           cliente: cliente.name,
@@ -454,52 +472,118 @@ export default function PagamentosMensais() {
         ? "Antecipação e trocou, pagou"
         : "Todas as formas";
 
-  const baixarCsv = () => {
-    const escapar = (v: string) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  /** lista atual (com o peso já preenchido) em uma planilha Excel de verdade */
+  const exportarExcel = async () => {
+    const XLSX = await import("xlsx");
     const cabecalho = [
       "Cliente",
       "Cidade",
-      "Servico",
-      "Cargas equivalentes",
-      "Volume (m3)",
-      "Base de calculo",
-      "Valor unitario",
-      "Total",
+      "Serviço",
+      "Cargas (equiv.)",
+      "Volume (m³)",
+      "Peso (t)",
+      "Base",
+      "Valor unitário (R$)",
+      "Total (R$)",
       "Vencimento",
       "Forma de pagamento",
     ];
-    const corpo = lista.map((l) =>
-      [
-        l.cliente,
-        l.cidade,
-        l.servico,
-        numero(l.cargas),
-        numero(l.volumeM3),
-        BASE_LABEL[l.base],
-        numero(l.valorUnitario),
-        l.valor != null ? numero(l.valor) : "a conferir",
-        formatDateBR(l.vencimento),
-        CONDICAO_LABEL[l.condicao],
-      ]
-        .map(escapar)
-        .join(";"),
-    );
+    const corpo = lista.map((l) => [
+      l.cliente,
+      l.cidade,
+      l.servico,
+      l.cargas,
+      l.volumeM3,
+      l.base === "tonelada" ? (l.toneladas > 0 ? l.toneladas : "") : "",
+      BASE_LABEL[l.base],
+      l.valorUnitario,
+      l.valor ?? "",
+      formatDateBR(l.vencimento),
+      CONDICAO_LABEL[l.condicao],
+    ]);
     const totalLinha = [
       "TOTAL",
       "",
       "",
-      numero(cargasLista),
-      numero(volumeLista),
+      cargasLista,
+      volumeLista,
       "",
       "",
-      numero(totalLista),
+      "",
+      totalLista,
       "",
       rotuloFiltro,
-    ]
-      .map(escapar)
-      .join(";");
-    const csv = `\uFEFF${[cabecalho.map(escapar).join(";"), ...corpo, totalLinha].join("\r\n")}`;
-    baixarArquivo(new Blob([csv], { type: "text/csv;charset=utf-8;" }), `pagamentos-${mes}.csv`);
+    ];
+    const ws = XLSX.utils.aoa_to_sheet([cabecalho, ...corpo, totalLinha]);
+    ws["!cols"] = [36, 16, 22, 13, 12, 10, 9, 16, 14, 12, 20].map((wch) => ({ wch }));
+    if (lista.length > 0) ws["!autofilter"] = { ref: `A1:K${lista.length + 1}` };
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, mes);
+    XLSX.writeFile(wb, `pagamentos-${mes}.xlsx`);
+    toast.success(`${lista.length} cliente(s) exportado(s) para Excel.`);
+  };
+
+  /** digita o peso: recalcula o total no mesmo instante */
+  const atualizarPeso = (linha: LinhaPagamento, texto: string) => {
+    setPesosTexto((prev) => ({ ...prev, [linha.paymentId]: texto }));
+    const n = parseNumero(texto);
+    setPesos((prev) => {
+      const next = { ...prev };
+      if (n != null && n > 0) next[linha.paymentId] = n;
+      else delete next[linha.paymentId];
+      return next;
+    });
+  };
+
+  /** grava o peso do mês (e limpa quando o campo é esvaziado) */
+  const salvarPeso = async (linha: LinhaPagamento) => {
+    const n = parseNumero(pesosTexto[linha.paymentId] ?? "");
+    const toneladas = n != null && n > 0 ? n : null;
+    if ((pesosSalvos.current[linha.paymentId] ?? null) === toneladas) return;
+    const mesSalvo = mes;
+    setSalvandoPeso((prev) => ({ ...prev, [linha.paymentId]: true }));
+    const erro = await savePaymentWeight({
+      paymentId: linha.paymentId,
+      clientId: linha.clientId,
+      month: `${mes}-01`,
+      toneladas,
+    });
+    setSalvandoPeso((prev) => {
+      const next = { ...prev };
+      delete next[linha.paymentId];
+      return next;
+    });
+    if (erro) {
+      toast.error("Não foi possível salvar o peso do mês", { description: erro });
+      if (mesAtual.current === mesSalvo) {
+        const anterior = pesosSalvos.current[linha.paymentId];
+        setPesos((prev) => {
+          const next = { ...prev };
+          if (anterior != null) next[linha.paymentId] = anterior;
+          else delete next[linha.paymentId];
+          return next;
+        });
+        setPesosTexto((prev) => ({
+          ...prev,
+          [linha.paymentId]:
+            anterior != null
+              ? anterior.toLocaleString("pt-BR", { maximumFractionDigits: 2 })
+              : "",
+        }));
+      }
+      return;
+    }
+    pesosSalvos.current[linha.paymentId] = toneladas ?? 0;
+    if (toneladas == null) delete pesosSalvos.current[linha.paymentId];
+    if (mesAtual.current === mesSalvo) {
+      setPesosTexto((prev) => ({
+        ...prev,
+        [linha.paymentId]:
+          toneladas != null
+            ? toneladas.toLocaleString("pt-BR", { maximumFractionDigits: 2 })
+            : "",
+      }));
+    }
   };
 
   const mesIso = `${mes}-01`;
@@ -747,11 +831,11 @@ export default function PagamentosMensais() {
               <Button
                 variant="outline"
                 size="sm"
-                className="h-9"
-                onClick={baixarCsv}
+                className="h-9 border-emerald-600/40 text-emerald-700 hover:bg-emerald-50 hover:text-emerald-800 dark:text-emerald-400 dark:hover:bg-emerald-950/40"
+                onClick={() => void exportarExcel()}
                 disabled={lista.length === 0}
               >
-                <Download className="mr-1.5 h-4 w-4" /> Baixar CSV
+                <FileSpreadsheet className="mr-1.5 h-4 w-4" /> Baixar Excel
               </Button>
             </div>
           </div>
@@ -760,107 +844,151 @@ export default function PagamentosMensais() {
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>
                 {dados.semPeso.length} condiç{dados.semPeso.length === 1 ? "ão" : "ões"} por
-                tonelada estão fora do total: informe o peso do mês em Clientes → Pago → “Peso do
-                mês”.
+                tonelada estão fora do total: preencha o peso do mês na coluna “Peso (t)” da planilha
+                abaixo para calcular o valor na hora.
               </span>
             </div>
           )}
         </CardHeader>
         <CardContent>
-          <div className="overflow-hidden rounded-lg border">
-            <Table>
+          <div className="overflow-hidden rounded-md border border-border shadow-sm">
+            <Table className="border-collapse text-xs [&_td]:border-r [&_td]:border-border/60 [&_td:last-child]:border-r-0 [&_th]:border-r [&_th]:border-emerald-600/50 [&_th:last-child]:border-r-0">
               <TableHeader>
-                <TableRow className="border-primary/20 hover:bg-transparent">
-                  {[
-                    "Cliente",
-                    "Cidade",
-                    "Serviço",
-                    "Cargas",
-                    "Volume",
-                    "Valor unitário",
-                    "Total",
-                    "Vencimento",
-                    "Forma de pagamento",
-                  ].map((t, i) => (
-                    <TableHead
-                      key={t}
-                      className={`bg-primary text-[11px] font-semibold uppercase tracking-wide text-primary-foreground ${
-                        i === 0 ? "rounded-tl-lg" : ""
-                      } ${i === 8 ? "rounded-tr-lg" : ""}`}
-                    >
-                      {t}
-                    </TableHead>
-                  ))}
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="h-8 rounded-tl-md bg-emerald-700 px-2 text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Cliente
+                  </TableHead>
+                  <TableHead className="h-8 bg-emerald-700 px-2 text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Cidade
+                  </TableHead>
+                  <TableHead className="h-8 bg-emerald-700 px-2 text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Serviço
+                  </TableHead>
+                  <TableHead className="h-8 bg-emerald-700 px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Cargas
+                  </TableHead>
+                  <TableHead className="h-8 bg-emerald-700 px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Volume
+                  </TableHead>
+                  <TableHead className="h-8 bg-emerald-700 px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Peso (t)
+                  </TableHead>
+                  <TableHead className="h-8 bg-emerald-700 px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Valor unitário
+                  </TableHead>
+                  <TableHead className="h-8 bg-emerald-700 px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Total
+                  </TableHead>
+                  <TableHead className="h-8 bg-emerald-700 px-2 text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Vencimento
+                  </TableHead>
+                  <TableHead className="h-8 rounded-tr-md bg-emerald-700 px-2 text-[10px] font-semibold uppercase tracking-wide text-white">
+                    Forma de pagamento
+                  </TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
                 {lista.length === 0 ? (
                   <TableRow>
-                    <TableCell colSpan={9} className="py-6 text-sm text-muted-foreground">
+                    <TableCell colSpan={10} className="py-6 text-sm text-muted-foreground">
                       Nenhum cliente em {rotuloFiltro.toLowerCase()} com movimento em{" "}
                       {mesLabel(mesIso)}.
                     </TableCell>
                   </TableRow>
                 ) : (
                   lista.map((l) => (
-                    <TableRow key={l.paymentId}>
-                      <TableCell className="font-medium">
+                    <TableRow
+                      key={l.paymentId}
+                      className="hover:bg-emerald-50/50 dark:hover:bg-emerald-950/20"
+                    >
+                      <TableCell className="whitespace-nowrap px-2 py-1 text-xs font-medium leading-tight">
                         {l.cliente}
                         {l.quantidadeAntecipada ? (
-                          <span className="block text-[11px] text-muted-foreground">
+                          <span className="block text-[10px] font-normal text-muted-foreground">
                             antecipação de {numero(l.quantidadeAntecipada)} carga
                             {l.quantidadeAntecipada === 1 ? "" : "s"}
                           </span>
                         ) : null}
                       </TableCell>
-                      <TableCell className="text-xs">{l.cidade || "—"}</TableCell>
-                      <TableCell className="text-xs">{l.servico}</TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        <span className="text-base font-semibold tabular-nums">
+                      <TableCell className="whitespace-nowrap px-2 py-1 text-[11px]">
+                        {l.cidade || "—"}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap px-2 py-1 text-[11px]">
+                        {l.servico}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap px-2 py-1 text-right">
+                        <span className="text-xs font-semibold tabular-nums">
                           {numero(l.cargas)}
                         </span>
-                        <span className="block text-[11px] text-muted-foreground">
+                        <span className="block text-[10px] font-normal text-muted-foreground">
                           = {numero(l.cargas)} de {numero(l.capacidade, 0)} m³
                         </span>
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs tabular-nums">
+                      <TableCell className="whitespace-nowrap px-2 py-1 text-right text-[11px] tabular-nums">
                         {formatM3(l.volumeM3)} m³
-                        {l.base === "tonelada" && (
-                          <span
-                            className={`block text-[11px] ${l.faltaPeso ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}`}
-                          >
-                            {l.faltaPeso ? "peso não informado" : `${numero(l.toneladas)} t`}
-                          </span>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap px-2 py-1 text-right">
+                        {l.base === "tonelada" ? (
+                          <div className="flex items-center justify-end gap-1">
+                            <Input
+                              value={pesosTexto[l.paymentId] ?? ""}
+                              onChange={(e) => atualizarPeso(l, e.target.value)}
+                              onBlur={() => void salvarPeso(l)}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
+                              }}
+                              inputMode="decimal"
+                              placeholder="0"
+                              disabled={!podeEditarPeso}
+                              title={
+                                podeEditarPeso
+                                  ? "Informe o peso do mês em toneladas"
+                                  : "Somente o coordenador pode informar o peso do mês"
+                              }
+                              aria-label={`Peso do mês de ${l.cliente}, em toneladas`}
+                              className={`h-6 w-16 rounded-sm border-border/80 bg-background px-1 text-right text-[11px] tabular-nums ${
+                                l.faltaPeso ? "border-amber-400 bg-amber-50 dark:bg-amber-950/40" : ""
+                              }`}
+                            />
+                            <span className="text-[10px] text-muted-foreground">t</span>
+                            {salvandoPeso[l.paymentId] && (
+                              <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px] text-muted-foreground">—</span>
                         )}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs tabular-nums">
+                      <TableCell className="whitespace-nowrap px-2 py-1 text-right text-[11px] tabular-nums">
                         {formatarReais(l.valorUnitario)}
-                        <span className="block text-[11px] text-muted-foreground">
+                        <span className="block text-[10px] text-muted-foreground">
                           / {BASE_LABEL[l.base]}
                         </span>
                       </TableCell>
-                      <TableCell className="whitespace-nowrap">
+                      <TableCell className="whitespace-nowrap px-2 py-1 text-right">
                         {l.valor != null ? (
-                          <span className="font-bold tabular-nums">{formatarReais(l.valor)}</span>
+                          <span className="text-xs font-semibold tabular-nums">
+                            {formatarReais(l.valor)}
+                          </span>
                         ) : (
-                          <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                          <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400">
                             a conferir
                           </span>
                         )}
                       </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs tabular-nums">
+                      <TableCell className="whitespace-nowrap px-2 py-1 text-[11px] tabular-nums">
                         {formatDateBR(l.vencimento)}
                       </TableCell>
-                      <TableCell>
+                      <TableCell className="whitespace-nowrap px-2 py-1">
                         <Badge
                           variant="outline"
-                          className={
+                          className={`px-1.5 py-0 text-[10px] font-medium ${
                             l.condicao === "fechamento_mensal"
                               ? BADGE_FECHAMENTO
                               : l.condicao === "antecipacao"
                                 ? BADGE_ANTECIPACAO
                                 : BADGE_TROCOU
-                          }
+                          }`}
                         >
                           {CONDICAO_LABEL[l.condicao]}
                         </Badge>
@@ -869,21 +997,23 @@ export default function PagamentosMensais() {
                   ))
                 )}
                 {lista.length > 0 && (
-                  <TableRow className="bg-secondary/40 hover:bg-secondary/40">
-                    <TableCell colSpan={3} className="text-xs font-semibold">
-                      Total da lista
+                  <TableRow className="border-t-2 border-emerald-600/40 bg-emerald-50 hover:bg-emerald-50 dark:bg-emerald-950/30 dark:hover:bg-emerald-950/30">
+                    <TableCell colSpan={3} className="px-2 py-1 text-[11px] font-semibold">
+                      TOTAL DA LISTA
                     </TableCell>
-                    <TableCell className="text-xs font-semibold tabular-nums">
+                    <TableCell className="px-2 py-1 text-right text-[11px] font-semibold tabular-nums">
                       {numero(cargasLista)}
                     </TableCell>
-                    <TableCell className="text-xs font-semibold tabular-nums">
+                    <TableCell className="px-2 py-1 text-right text-[11px] font-semibold tabular-nums">
                       {formatM3(volumeLista)} m³
                     </TableCell>
-                    <TableCell />
-                    <TableCell className="text-sm font-bold tabular-nums text-primary">
+                    <TableCell className="px-2 py-1" />
+                    <TableCell className="px-2 py-1" />
+                    <TableCell className="px-2 py-1 text-right text-xs font-bold tabular-nums">
                       {formatarReais(totalLista)}
                     </TableCell>
-                    <TableCell colSpan={2} />
+                    <TableCell className="px-2 py-1" />
+                    <TableCell className="px-2 py-1" />
                   </TableRow>
                 )}
               </TableBody>
@@ -903,7 +1033,7 @@ export default function PagamentosMensais() {
             carga, a metragem que entrou e o valor correspondente naquele dia.
           </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-3">
+        <CardContent className="space-y-1.5">
           {dados.detalhados.length === 0 ? (
             <p className="rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">
               Nenhum cliente com antecipação ou trocou, pagou em {mesLabel(mesIso)}. Defina a
@@ -912,22 +1042,24 @@ export default function PagamentosMensais() {
             </p>
           ) : (
             dados.detalhados.map((d) => (
-              <div key={d.paymentId} className="overflow-hidden rounded-lg border">
-                <div className="flex flex-wrap items-start justify-between gap-3 border-b bg-secondary/40 px-3 py-2.5">
+              <div key={d.paymentId} className="overflow-hidden rounded-md border">
+                <div className="flex flex-wrap items-start justify-between gap-2 border-b bg-secondary/40 px-2 py-1.5">
                   <div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <span className="text-sm font-semibold">{d.cliente}</span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="text-xs font-semibold">{d.cliente}</span>
                       <Badge
                         variant="outline"
-                        className={d.condicao === "antecipacao" ? BADGE_ANTECIPACAO : BADGE_TROCOU}
+                        className={`px-1.5 py-0 text-[10px] font-medium ${
+                          d.condicao === "antecipacao" ? BADGE_ANTECIPACAO : BADGE_TROCOU
+                        }`}
                       >
                         {CONDICAO_LABEL[d.condicao]}
                       </Badge>
                       {d.cidade && (
-                        <span className="text-xs text-muted-foreground">{d.cidade}</span>
+                        <span className="text-[11px] text-muted-foreground">{d.cidade}</span>
                       )}
                     </div>
-                    <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                    <span className="block text-[10px] text-muted-foreground">
                       {d.quantidadeAntecipada
                         ? `antecipação de ${numero(d.quantidadeAntecipada)} carga${
                             d.quantidadeAntecipada === 1 ? "" : "s"
@@ -935,24 +1067,24 @@ export default function PagamentosMensais() {
                         : "carga por carga no mês"}
                     </span>
                   </div>
-                  <div className="text-right text-xs text-muted-foreground">
+                  <div className="text-right text-[11px] text-muted-foreground">
                     <span className="block">
                       {d.totalCargas} carga{d.totalCargas === 1 ? "" : "s"} ·{" "}
                       {formatM3(d.totalM3)} m³ · {formatarReais(d.valorUnitario)} /{" "}
                       {BASE_LABEL[d.base]} · total{" "}
-                      <b className="text-sm text-foreground">
+                      <b className="text-xs text-foreground">
                         {d.totalValor != null ? formatarReais(d.totalValor) : "a conferir"}
                       </b>
                     </span>
                   </div>
                 </div>
-                <Table>
+                <Table className="text-xs [&_td]:border-r [&_td]:border-border/50 [&_td:last-child]:border-r-0 [&_th]:border-r [&_th]:border-border/50 [&_th:last-child]:border-r-0">
                   <TableHeader>
                     <TableRow className="bg-secondary/30 hover:bg-secondary/30">
                       {["Dia", "Cargas", "Metragem", "Equivalente", "Valor"].map((t, i) => (
                         <TableHead
                           key={t}
-                          className={`text-[11px] font-semibold uppercase tracking-wide text-muted-foreground ${
+                          className={`h-7 px-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground ${
                             i > 0 ? "text-right" : ""
                           }`}
                         >
@@ -964,35 +1096,37 @@ export default function PagamentosMensais() {
                   <TableBody>
                     {d.dias.map((dia) => (
                       <TableRow key={`${d.paymentId}-${dia.dia}`}>
-                        <TableCell className="whitespace-nowrap text-xs">
+                        <TableCell className="whitespace-nowrap px-2 py-1 text-[11px]">
                           {formatDateBR(dia.dia)}
                         </TableCell>
-                        <TableCell className="text-right text-xs tabular-nums">
+                        <TableCell className="px-2 py-1 text-right text-[11px] tabular-nums">
                           {dia.cargas}
                         </TableCell>
-                        <TableCell className="text-right text-xs tabular-nums">
+                        <TableCell className="px-2 py-1 text-right text-[11px] tabular-nums">
                           {formatM3(dia.volumeM3)} m³
                         </TableCell>
-                        <TableCell className="text-right text-xs tabular-nums">
+                        <TableCell className="px-2 py-1 text-right text-[11px] tabular-nums">
                           {numero(dia.equivalente)}
                         </TableCell>
-                        <TableCell className="text-right text-xs font-medium tabular-nums">
+                        <TableCell className="px-2 py-1 text-right text-[11px] font-medium tabular-nums">
                           {dia.valor != null ? formatarReais(dia.valor) : "—"}
                         </TableCell>
                       </TableRow>
                     ))}
                     <TableRow className="bg-secondary/40 hover:bg-secondary/40">
-                      <TableCell className="text-xs font-semibold">Total do cliente</TableCell>
-                      <TableCell className="text-right text-xs font-semibold tabular-nums">
+                      <TableCell className="px-2 py-1 text-[11px] font-semibold">
+                        Total do cliente
+                      </TableCell>
+                      <TableCell className="px-2 py-1 text-right text-[11px] font-semibold tabular-nums">
                         {d.totalCargas}
                       </TableCell>
-                      <TableCell className="text-right text-xs font-semibold tabular-nums">
+                      <TableCell className="px-2 py-1 text-right text-[11px] font-semibold tabular-nums">
                         {formatM3(d.totalM3)} m³
                       </TableCell>
-                      <TableCell className="text-right text-xs font-semibold tabular-nums">
+                      <TableCell className="px-2 py-1 text-right text-[11px] font-semibold tabular-nums">
                         {numero(d.totalEquivalente)}
                       </TableCell>
-                      <TableCell className="text-right text-sm font-bold tabular-nums">
+                      <TableCell className="px-2 py-1 text-right text-xs font-bold tabular-nums">
                         {d.totalValor != null ? formatarReais(d.totalValor) : "a conferir"}
                       </TableCell>
                     </TableRow>
@@ -1012,38 +1146,36 @@ export default function PagamentosMensais() {
               Por tonelada, sem peso do mês
             </CardTitle>
             <CardDescription>
-              Condições por tonelada que ainda não têm o peso de {mesLabel(mesIso)} informado — não
-              entram no total até o peso ser lançado em Clientes → Pago → “Peso do mês”.
+              Condições por tonelada que ainda não têm o peso de {mesLabel(mesIso)} informado.
+              Preencha o peso na coluna “Peso (t)” da lista para o total ser calculado na hora.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <div className="max-h-72 overflow-auto rounded-lg border">
-              <Table>
+            <div className="max-h-72 overflow-auto rounded-md border">
+              <Table className="text-xs">
                 <TableHeader>
                   <TableRow className="bg-secondary/60 hover:bg-secondary/60">
-                    <TableHead className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Cliente
-                    </TableHead>
-                    <TableHead className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Cidade
-                    </TableHead>
-                    <TableHead className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Valor por tonelada
-                    </TableHead>
-                    <TableHead className="text-right text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Volume do mês
-                    </TableHead>
+                    {["Cliente", "Cidade", "Valor por tonelada", "Volume do mês"].map((t, i) => (
+                      <TableHead
+                        key={t}
+                        className={`h-8 px-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground ${
+                          i === 3 ? "text-right" : ""
+                        }`}
+                      >
+                        {t}
+                      </TableHead>
+                    ))}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {dados.semPeso.map((l) => (
                     <TableRow key={l.paymentId}>
-                      <TableCell className="py-2 text-sm font-medium">{l.cliente}</TableCell>
-                      <TableCell className="py-2 text-xs">{l.cidade || "—"}</TableCell>
-                      <TableCell className="py-2 text-xs tabular-nums">
+                      <TableCell className="px-2 py-1 text-[11px] font-medium">{l.cliente}</TableCell>
+                      <TableCell className="px-2 py-1 text-[11px]">{l.cidade || "—"}</TableCell>
+                      <TableCell className="px-2 py-1 text-[11px] tabular-nums">
                         {formatarReais(l.valorUnitario)} / t
                       </TableCell>
-                      <TableCell className="py-2 text-right text-xs tabular-nums">
+                      <TableCell className="px-2 py-1 text-right text-[11px] tabular-nums">
                         {formatM3(l.volumeM3)} m³
                       </TableCell>
                     </TableRow>
@@ -1134,29 +1266,27 @@ export default function PagamentosMensais() {
               <Table>
                 <TableHeader>
                   <TableRow className="bg-secondary/60 hover:bg-secondary/60">
-                    <TableHead className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Cliente
-                    </TableHead>
-                    <TableHead className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Cidade
-                    </TableHead>
-                    <TableHead className="text-right text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Volume do mês
-                    </TableHead>
-                    <TableHead className="text-right text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      Cargas equivalentes
-                    </TableHead>
+                    {["Cliente", "Cidade", "Volume do mês", "Cargas equivalentes"].map((t, i) => (
+                      <TableHead
+                        key={t}
+                        className={`h-8 px-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground ${
+                          i > 1 ? "text-right" : ""
+                        }`}
+                      >
+                        {t}
+                      </TableHead>
+                    ))}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {dados.semDados.map((c) => (
                     <TableRow key={c.clientId}>
-                      <TableCell className="py-2 text-sm font-medium">{c.cliente}</TableCell>
-                      <TableCell className="py-2 text-xs">{c.cidade || "—"}</TableCell>
-                      <TableCell className="py-2 text-right text-xs tabular-nums">
+                      <TableCell className="px-2 py-1 text-[11px] font-medium">{c.cliente}</TableCell>
+                      <TableCell className="px-2 py-1 text-[11px]">{c.cidade || "—"}</TableCell>
+                      <TableCell className="px-2 py-1 text-right text-[11px] tabular-nums">
                         {formatM3(c.volumeM3)} m³
                       </TableCell>
-                      <TableCell className="py-2 text-right text-xs tabular-nums">
+                      <TableCell className="px-2 py-1 text-right text-[11px] tabular-nums">
                         {numero(c.cargas)}
                       </TableCell>
                     </TableRow>
