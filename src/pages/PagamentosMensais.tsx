@@ -1,8 +1,28 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
-import { ChevronLeft, ChevronRight, Download, Loader2, Wallet } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronLeft,
+  ChevronRight,
+  CreditCard,
+  Download,
+  FileWarning,
+  HandCoins,
+  Loader2,
+  Receipt,
+  Truck,
+  Wallet,
+} from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import {
   Table,
   TableBody,
@@ -14,16 +34,32 @@ import {
 import { useData } from "@/lib/DataContext";
 import { baixarArquivo } from "@/lib/contrato";
 import { formatDateBR, formatM3, mesLabel } from "@/lib/geo";
-import {
-  BASE_CALCULO_LABEL,
-  formatarQuantidade,
-  formatarReais,
-  quantidadeDaBase,
-  rotuloMes,
-  valorAPagarDoMes,
-  type QuantidadeMes,
-} from "@/lib/pagamento";
-import type { BaseCalculo, Client, CondicaoPagamento } from "@/lib/types";
+import { formatarReais } from "@/lib/pagamento";
+import type { BaseCalculo, Client, ClientPayment, CondicaoPagamento } from "@/lib/types";
+
+/** capacidade da caçamba cheia usada como referência de carga (Roll On padrão) */
+const CAPACIDADE_PADRAO_M3 = 26;
+
+const CONDICAO_LABEL: Record<CondicaoPagamento, string> = {
+  fechamento_mensal: "Fechamento mensal",
+  antecipacao: "Antecipação de cargas",
+  trocou_pagou: "Trocou, pagou",
+};
+
+const BASE_LABEL: Record<BaseCalculo, string> = {
+  carga: "carga",
+  m3: "m³",
+  tonelada: "t",
+};
+
+const BADGE_FECHAMENTO =
+  "border-emerald-200 bg-emerald-50 text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950 dark:text-emerald-300";
+const BADGE_ANTECIPACAO =
+  "border-amber-200 bg-amber-50 text-amber-700 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-300";
+const BADGE_TROCOU =
+  "border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-900 dark:bg-orange-950 dark:text-orange-300";
+const BADGE_SEM_DADOS =
+  "border-rose-200 bg-rose-50 text-rose-700 dark:border-rose-900 dark:bg-rose-950 dark:text-rose-300";
 
 /** mês anterior ao atual (mês fechado para pagamento) */
 function mesFechado(): string {
@@ -38,67 +74,103 @@ function somaMes(mes: string, passo: number): string {
   return d.toISOString().slice(0, 7);
 }
 
-/** linha de pagamento pronta para o financeiro */
-interface Linha {
+/** vencimento no mês seguinte, no dia combinado com o cliente */
+function vencimentoDoMes(mes: string, dia: number): string {
+  const [ano, m] = mes.split("-").map(Number);
+  const alvo = new Date(Date.UTC(ano, m, 1));
+  const ultimoDia = new Date(Date.UTC(alvo.getUTCFullYear(), alvo.getUTCMonth() + 1, 0)).getUTCDate();
+  const diaCombinado = Math.min(Math.max(1, dia || 10), ultimoDia);
+  return `${alvo.getUTCFullYear()}-${String(alvo.getUTCMonth() + 1).padStart(2, "0")}-${String(
+    diaCombinado,
+  ).padStart(2, "0")}`;
+}
+
+/** capacidade da caçamba do cliente ("Caçamba Roll On - 26m³" → 26) */
+function capacidadeDaCacamba(cliente?: Client | null): number {
+  const texto = cliente?.equipamento ?? "";
+  const achado = texto.match(/(\d+(?:[.,]\d+)?)\s*m³/i);
+  const valor = achado ? Number(achado[1].replace(",", ".")) : NaN;
+  return Number.isFinite(valor) && valor > 0 ? valor : CAPACIDADE_PADRAO_M3;
+}
+
+/** condição combinada; quando o cadastro antigo não tem condição, deduz da modalidade/forma */
+function condicaoEfetiva(p: ClientPayment, cliente: Client): CondicaoPagamento | null {
+  if (p.condicao) return p.condicao;
+  const texto = `${p.modalidade ?? ""} ${cliente.formaPagamento ?? ""}`.toLowerCase();
+  if (texto.includes("antecip")) return "antecipacao";
+  if (texto.includes("trocou") || texto.includes("troca") || texto.includes("coletou")) {
+    return "trocou_pagou";
+  }
+  if (p.base && (p.valorUnitario ?? 0) > 0) return "fechamento_mensal";
+  return null;
+}
+
+const numero = (v: number, casas = 2) =>
+  v.toLocaleString("pt-BR", { minimumFractionDigits: 0, maximumFractionDigits: casas });
+
+const arredondar = (v: number) => Math.round(v * 100) / 100;
+
+/** linha da lista a pagar */
+interface LinhaPagamento {
   paymentId: string;
   clientId: string;
   cliente: string;
   cidade: string;
-  servico: string | null;
+  servico: string;
   base: BaseCalculo;
-  quantidade: number;
-  unidade: string;
-  valorUnitario: number;
-  valor: number;
-  formaPagamento: string | null;
-  modalidade: string | null;
-  maquina: string | null;
-  pesoInformado: boolean;
-  direcao: "pagar" | "receber";
-  condicao: CondicaoPagamento | null;
-  boletoEmissao: string | null;
-  quantidadeAntecipada: number | null;
-}
-
-/** detalhamento de uma carga (coleta) do mês */
-interface DetalheCarga {
-  dia: string;
+  condicao: CondicaoPagamento;
+  capacidade: number;
+  cargas: number;
   volumeM3: number;
   toneladas: number;
+  valorUnitario: number;
+  valor: number | null;
+  vencimento: string;
+  quantidadeAntecipada: number | null;
+  faltaPeso: boolean;
+}
+
+interface DetalheDia {
+  dia: string;
   cargas: number;
+  volumeM3: number;
+  equivalente: number;
   valor: number | null;
 }
 
-/** detalhamento de antecipação / trocou-pagou */
 interface DetalheCliente {
   paymentId: string;
   cliente: string;
+  cidade: string;
   condicao: CondicaoPagamento;
   base: BaseCalculo;
   valorUnitario: number;
   quantidadeAntecipada: number | null;
   totalCargas: number;
   totalM3: number;
-  totalValor: number;
-  cargas: DetalheCarga[];
+  totalEquivalente: number;
+  totalValor: number | null;
+  dias: DetalheDia[];
 }
 
-interface Grupo {
+interface ClienteSemDados {
   clientId: string;
   cliente: string;
   cidade: string;
-  formaPagamento: string | null;
-  linhas: Linha[];
-  total: number;
+  volumeM3: number;
+  capacidade: number;
+  cargas: number;
 }
 
-const UNIDADE: Record<BaseCalculo, string> = { carga: "cargas", m3: "m³", tonelada: "t" };
+interface ReceberLinha {
+  paymentId: string;
+  cliente: string;
+  cidade: string;
+  valor: number;
+  boletoEmissao: string | null;
+}
 
-const CONDICAO_LABEL: Record<string, string> = {
-  fechamento_mensal: "Fechamento mensal",
-  trocou_pagou: "Trocou / pagou",
-  antecipacao: "Antecipação",
-};
+type FiltroForma = "fechamento_mensal" | "antecipacao" | "todas";
 
 export default function PagamentosMensais() {
   const { state, carregarColetasDetalheDoMes, carregarPesosDoMes } = useData();
@@ -115,6 +187,7 @@ export default function PagamentosMensais() {
   >([]);
   const [pesos, setPesos] = useState<Record<string, number>>({});
   const [carregando, setCarregando] = useState(true);
+  const [filtro, setFiltro] = useState<FiltroForma>("fechamento_mensal");
 
   useEffect(() => {
     let ativo = true;
@@ -141,7 +214,7 @@ export default function PagamentosMensais() {
   }, [state.clients]);
 
   const quantidadesPorCliente = useMemo(() => {
-    const mapa = new Map<string, QuantidadeMes>();
+    const mapa = new Map<string, { volumeM3: number; toneladas: number; cargas: number }>();
     for (const c of coletas) {
       const atual = mapa.get(c.clientId) ?? { volumeM3: 0, toneladas: 0, cargas: 0 };
       atual.volumeM3 += c.volumeM3;
@@ -163,251 +236,250 @@ export default function PagamentosMensais() {
     return mapa;
   }, [coletas]);
 
-  /** tudo o que o financeiro precisa ver, separado por situação */
   const dados = useMemo(() => {
-    const zerado: QuantidadeMes = { volumeM3: 0, toneladas: 0, cargas: 0 };
-    const linhas: Linha[] = [];
-    const pendentes: Array<{ cliente: string; base: BaseCalculo; motivo: string }> = [];
-    const semMovimento: Array<{ cliente: string; base: BaseCalculo }> = [];
-    const semBase: Array<{
-      cliente: string;
-      valor: string;
-      formaPagamento: string | null;
-      modalidade: string | null;
-      maquina: string | null;
-      servico: string | null;
-    }> = [];
-    const comCondicao = new Set<string>();
-    const receber: Linha[] = [];
-    const receberAvulsos: Array<{
-      cliente: string;
-      valor: string;
-      condicao: CondicaoPagamento | null;
-      boletoEmissao: string | null;
-      modalidade: string | null;
-    }> = [];
+    const linhas: LinhaPagamento[] = [];
+    const receber: ReceberLinha[] = [];
     const detalhados: DetalheCliente[] = [];
-
-    /** valor de uma carga (coleta) conforme a base e o valor combinado */
-    const valorDaCarga = (
-      base: BaseCalculo,
-      valorUnitario: number,
-      carga: { volumeM3: number; toneladas: number; cargas: number },
-    ): number | null => {
-      if (!valorUnitario || valorUnitario <= 0) return null;
-      const qtd = quantidadeDaBase(base, {
-        volumeM3: carga.volumeM3,
-        toneladas: carga.toneladas,
-        cargas: carga.cargas,
-      });
-      if (!qtd) return null;
-      return Math.round(qtd * valorUnitario * 100) / 100;
-    };
+    const comPagamentoUsavel = new Set<string>();
+    const comReceber = new Set<string>();
+    /** clientes que já têm alguma condição de pagamento cadastrada (mesmo incompleta) */
+    const comCadastroDePagamento = new Set<string>();
 
     for (const p of state.payments) {
       if (!p.clientId) continue;
       const cliente = clientes.get(p.clientId);
       if (!cliente) continue;
-      comCondicao.add(p.clientId);
-      const coletado = quantidadesPorCliente.get(p.clientId) ?? zerado;
+      comCadastroDePagamento.add(p.clientId);
+      const quantidade = quantidadesPorCliente.get(p.clientId) ?? {
+        volumeM3: 0,
+        toneladas: 0,
+        cargas: 0,
+      };
+      const capacidade = capacidadeDaCacamba(cliente);
+      const valorUnitario = p.valorUnitario ?? 0;
 
-      if (!p.base) {
-        // cliente que nos paga com valor fechado/sem base: aparece na lista de recebimento
-        if (p.direcao === "receber") {
-          receberAvulsos.push({
-            cliente: cliente.name,
-            valor: p.valor || "—",
-            condicao: p.condicao ?? null,
-            boletoEmissao: p.boletoEmissao ?? null,
-            modalidade: p.modalidade ?? null,
-          });
-          continue;
-        }
-        semBase.push({
+      if (p.direcao === "receber") {
+        comReceber.add(p.clientId);
+        receber.push({
+          paymentId: p.id,
           cliente: cliente.name,
-          valor: p.valor || "—",
-          formaPagamento: cliente.formaPagamento ?? null,
-          modalidade: p.modalidade ?? null,
-          maquina: p.maquina ?? null,
-          servico: p.servico ?? null,
+          cidade: cliente.city ?? "",
+          valor: valorUnitario > 0 ? valorUnitario : 0,
+          boletoEmissao: p.boletoEmissao ?? null,
         });
         continue;
       }
 
-      const pesoInformado = pesos[p.id];
-      const usado: QuantidadeMes = {
-        ...coletado,
-        toneladas: pesoInformado ?? coletado.toneladas,
-      };
-      const quantidade = quantidadeDaBase(p.base, usado);
-      const valor = valorAPagarDoMes(p.base, p.valorUnitario, usado);
+      if (!p.base || valorUnitario <= 0) continue;
+      comPagamentoUsavel.add(p.clientId);
 
-      if (valor == null) {
-        const temValor = !!p.valorUnitario && p.valorUnitario > 0;
-        const teveMovimento = usado.volumeM3 > 0 || usado.cargas > 0;
-        if (!temValor) {
-          pendentes.push({
-            cliente: cliente.name,
-            base: p.base,
-            motivo: "valor por unidade não informado",
-          });
-        } else if (!teveMovimento) {
-          // sem coleta no mês: não há o que pagar
-          semMovimento.push({ cliente: cliente.name, base: p.base });
-        } else if (p.base === "tonelada") {
-          pendentes.push({
-            cliente: cliente.name,
-            base: p.base,
-            motivo: "peso do mês não informado",
-          });
-        } else {
-          pendentes.push({
-            cliente: cliente.name,
-            base: p.base,
-            motivo: "sem quantidade lançada no mês",
-          });
-        }
-        continue;
-      }
+      if (quantidade.volumeM3 <= 0) continue;
 
-      const registro: Linha = {
+      const condicao = condicaoEfetiva(p, cliente) ?? "fechamento_mensal";
+      const toneladas = pesos[p.id] ?? quantidade.toneladas;
+      const cargas = capacidade > 0 ? arredondar(quantidade.volumeM3 / capacidade) : 0;
+
+      let valor: number | null;
+      if (p.base === "carga") {
+        // usa a fração exata de carga cheia; o número exibido é arredondado
+        valor = capacidade > 0 ? arredondar((quantidade.volumeM3 / capacidade) * valorUnitario) : null;
+      } else if (p.base === "m3") valor = arredondar(quantidade.volumeM3 * valorUnitario);
+      else valor = toneladas > 0 ? arredondar(toneladas * valorUnitario) : null;
+
+      const registro: LinhaPagamento = {
         paymentId: p.id,
         clientId: p.clientId,
         cliente: cliente.name,
         cidade: cliente.city ?? "",
-        servico: p.servico ?? null,
+        servico: p.servico || p.modalidade || "Serviço não informado",
         base: p.base,
-        quantidade,
-        unidade: UNIDADE[p.base],
-        valorUnitario: p.valorUnitario ?? 0,
+        condicao,
+        capacidade,
+        cargas,
+        volumeM3: quantidade.volumeM3,
+        toneladas,
+        valorUnitario,
         valor,
-        formaPagamento: cliente.formaPagamento ?? null,
-        modalidade: p.modalidade ?? null,
-        maquina: p.maquina ?? null,
-        pesoInformado: pesoInformado != null,
-        direcao: p.direcao === "receber" ? "receber" : "pagar",
-        condicao: p.condicao ?? null,
-        boletoEmissao: p.boletoEmissao ?? null,
+        vencimento: vencimentoDoMes(mes, cliente.diaPagamento ?? 10),
         quantidadeAntecipada: p.quantidadeAntecipada ?? null,
+        faltaPeso: p.base === "tonelada" && toneladas <= 0,
       };
-
-      if (registro.direcao === "receber") {
-        receber.push(registro);
-        continue;
-      }
-
       linhas.push(registro);
 
-      // antecipação e trocou/pagou: detalha cada carga do mês
-      if (p.condicao === "antecipacao" || p.condicao === "trocou_pagou") {
-        const cargasDoMes = (cargasPorCliente.get(p.clientId) ?? []).map((c) => ({
-          dia: c.date,
-          volumeM3: c.volumeM3,
-          toneladas: c.toneladas,
-          cargas: c.cargas,
-          valor: valorDaCarga(p.base as BaseCalculo, p.valorUnitario ?? 0, c),
-        }));
+      // antecipação e trocou/pagou: detalha cada dia de carga do mês
+      if (condicao === "antecipacao" || condicao === "trocou_pagou") {
+        const porDia = new Map<string, { cargas: number; volumeM3: number }>();
+        for (const c of cargasPorCliente.get(p.clientId) ?? []) {
+          const atual = porDia.get(c.date) ?? { cargas: 0, volumeM3: 0 };
+          atual.cargas += c.cargas;
+          atual.volumeM3 += c.volumeM3;
+          porDia.set(c.date, atual);
+        }
+        const dias: DetalheDia[] = [...porDia.entries()]
+          .sort(([a], [b]) => (a < b ? -1 : 1))
+          .map(([dia, d]) => {
+            const equivalente = capacidade > 0 ? arredondar(d.volumeM3 / capacidade) : 0;
+            let valorDia: number | null;
+            if (p.base === "carga") {
+              valorDia =
+                capacidade > 0 ? arredondar((d.volumeM3 / capacidade) * valorUnitario) : null;
+            } else if (p.base === "m3") valorDia = arredondar(d.volumeM3 * valorUnitario);
+            else valorDia = null;
+            return { dia, cargas: d.cargas, volumeM3: d.volumeM3, equivalente, valor: valorDia };
+          });
+        const totalValor = dias.some((d) => d.valor != null)
+          ? arredondar(dias.reduce((acc, d) => acc + (d.valor ?? 0), 0))
+          : null;
+        // a lista usa o mesmo total do detalhamento, carga por carga
+        registro.valor = totalValor;
         detalhados.push({
           paymentId: p.id,
           cliente: cliente.name,
-          condicao: p.condicao,
+          cidade: cliente.city ?? "",
+          condicao,
           base: p.base,
-          valorUnitario: p.valorUnitario ?? 0,
+          valorUnitario,
           quantidadeAntecipada: p.quantidadeAntecipada ?? null,
-          totalCargas: cargasDoMes.reduce((a, c) => a + c.cargas, 0),
-          totalM3: Math.round(cargasDoMes.reduce((a, c) => a + c.volumeM3, 0) * 100) / 100,
-          totalValor: Math.round(cargasDoMes.reduce((a, c) => a + (c.valor ?? 0), 0) * 100) / 100,
-          cargas: cargasDoMes,
+          totalCargas: dias.reduce((acc, d) => acc + d.cargas, 0),
+          totalM3: arredondar(dias.reduce((acc, d) => acc + d.volumeM3, 0)),
+          totalEquivalente: arredondar(dias.reduce((acc, d) => acc + d.equivalente, 0)),
+          totalValor,
+          dias,
         });
       }
     }
 
-    // clientes com volume no mês que ainda não têm nenhuma condição de pagamento
-    const semCondicao = [...quantidadesPorCliente.entries()]
-      .filter(([clientId, q]) => q.volumeM3 > 0 && !comCondicao.has(clientId))
-      .map(([clientId, q]) => ({
-        cliente: clientes.get(clientId)?.name ?? clientId,
-        volumeM3: q.volumeM3,
-        toneladas: q.toneladas,
-      }))
+    linhas.sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
+    detalhados.sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
+    receber.sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
+
+    const fechamento = linhas.filter((l) => l.condicao === "fechamento_mensal");
+    const conferir = linhas.filter((l) => l.condicao !== "fechamento_mensal");
+    const fechamentoComValor = fechamento.filter((l) => l.valor != null);
+    const conferirComValor = conferir.filter((l) => l.valor != null);
+
+    /** totais de um grupo de linhas, contando só o que já tem valor calculado */
+    const resumir = (rows: LinhaPagamento[]) => {
+      const comValor = rows.filter((l) => l.valor != null);
+      return {
+        clientes: new Set(comValor.map((l) => l.clientId)).size,
+        cargas: arredondar(comValor.reduce((acc, l) => acc + l.cargas, 0)),
+        valor: arredondar(comValor.reduce((acc, l) => acc + (l.valor ?? 0), 0)),
+      };
+    };
+    const resumoAntecipacao = resumir(linhas.filter((l) => l.condicao === "antecipacao"));
+    const resumoTrocou = resumir(linhas.filter((l) => l.condicao === "trocou_pagou"));
+
+    const semDados: ClienteSemDados[] = [...quantidadesPorCliente.entries()]
+      .filter(([clientId, q]) => {
+        if (q.volumeM3 <= 0) return false;
+        if (comPagamentoUsavel.has(clientId) || comReceber.has(clientId)) return false;
+        // só entra aqui quem já tem combinado de pagamento (cadastro ou forma declarada)
+        return comCadastroDePagamento.has(clientId) || !!clientes.get(clientId)?.formaPagamento;
+      })
+      .map(([clientId, q]) => {
+        const cliente = clientes.get(clientId);
+        const capacidade = capacidadeDaCacamba(cliente);
+        return {
+          clientId,
+          cliente: cliente?.name ?? clientId,
+          cidade: cliente?.city ?? "",
+          volumeM3: q.volumeM3,
+          capacidade,
+          cargas: capacidade > 0 ? arredondar(q.volumeM3 / capacidade) : 0,
+        };
+      })
       .sort((a, b) => b.volumeM3 - a.volumeM3);
 
-    const grupos = new Map<string, Grupo>();
-    for (const l of linhas) {
-      const g = grupos.get(l.clientId) ?? {
-        clientId: l.clientId,
-        cliente: l.cliente,
-        cidade: l.cidade,
-        formaPagamento: l.formaPagamento,
-        linhas: [],
-        total: 0,
-      };
-      g.linhas.push(l);
-      g.total += l.valor;
-      grupos.set(l.clientId, g);
-    }
+    const totalFechamento = arredondar(fechamentoComValor.reduce((acc, l) => acc + (l.valor ?? 0), 0));
+    const totalConferir = arredondar(conferirComValor.reduce((acc, l) => acc + (l.valor ?? 0), 0));
 
-    const lista = [...grupos.values()].sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
-    const total = linhas.reduce((acc, l) => acc + l.valor, 0);
-    const porBase = {
-      m3: linhas.filter((l) => l.base === "m3"),
-      tonelada: linhas.filter((l) => l.base === "tonelada"),
-      carga: linhas.filter((l) => l.base === "carga"),
-    };
+    let volumeNoMes = 0;
+    let cargasNoMes = 0;
+    for (const [clientId, q] of quantidadesPorCliente.entries()) {
+      volumeNoMes += q.volumeM3;
+      const capacidade = capacidadeDaCacamba(clientes.get(clientId));
+      cargasNoMes += capacidade > 0 ? q.volumeM3 / capacidade : 0;
+    }
 
     return {
       linhas,
-      receber,
-      receberAvulsos,
+      fechamento,
+      conferir,
       detalhados,
-      totalReceber: receber.reduce((a, l) => a + l.valor, 0),
-      grupos: lista,
-      pendentes,
-      semMovimento,
-      semBase: semBase.sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR")),
-      semCondicao,
-      total,
-      porBase,
+      receber,
+      semDados,
+      totalFechamento,
+      totalConferir,
+      totalReceber: arredondar(receber.reduce((acc, r) => acc + r.valor, 0)),
+      clientesFechamento: new Set(fechamentoComValor.map((l) => l.clientId)).size,
+      cargasFechamento: arredondar(fechamentoComValor.reduce((acc, l) => acc + l.cargas, 0)),
+      clientesConferir: new Set(conferir.map((l) => l.clientId)).size,
+      cargasConferir: arredondar(conferirComValor.reduce((acc, l) => acc + l.cargas, 0)),
+      resumoAntecipacao,
+      resumoTrocou,
+      cargasSemDados: arredondar(semDados.reduce((acc, c) => acc + c.cargas, 0)),
+      cargasNoMes: arredondar(cargasNoMes),
+      volumeNoMes: arredondar(volumeNoMes),
+      clientesComMovimento: quantidadesPorCliente.size,
+      semPeso: linhas.filter((l) => l.faltaPeso),
     };
-  }, [state.payments, clientes, quantidadesPorCliente, pesos, cargasPorCliente]);
+  }, [state.payments, clientes, quantidadesPorCliente, pesos, cargasPorCliente, mes]);
+
+  const lista = useMemo(() => {
+    if (filtro === "fechamento_mensal") return dados.fechamento;
+    if (filtro === "antecipacao") return dados.conferir;
+    return [...dados.fechamento, ...dados.conferir].sort((a, b) =>
+      a.cliente.localeCompare(b.cliente, "pt-BR"),
+    );
+  }, [dados, filtro]);
+
+  const totalLista = useMemo(
+    () => arredondar(lista.reduce((acc, l) => acc + (l.valor ?? 0), 0)),
+    [lista],
+  );
+  const cargasLista = useMemo(
+    () => arredondar(lista.filter((l) => l.valor != null).reduce((acc, l) => acc + l.cargas, 0)),
+    [lista],
+  );
+  const volumeLista = useMemo(
+    () => arredondar(lista.reduce((acc, l) => acc + l.volumeM3, 0)),
+    [lista],
+  );
+
+  const rotuloFiltro =
+    filtro === "fechamento_mensal"
+      ? "Fechamento mensal"
+      : filtro === "antecipacao"
+        ? "Antecipação e trocou, pagou"
+        : "Todas as formas";
 
   const baixarCsv = () => {
-    const numero = (v: number) => v.toFixed(2).replace(".", ",");
+    const escapar = (v: string) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const cabecalho = [
       "Cliente",
       "Cidade",
       "Servico",
-      "Base do calculo",
-      "Quantidade",
-      "Unidade",
+      "Cargas equivalentes",
+      "Volume (m3)",
+      "Base de calculo",
       "Valor unitario",
-      "Valor a pagar",
+      "Total",
+      "Vencimento",
       "Forma de pagamento",
-      "Modalidade",
-      "A pagar maquina",
-      "Direcao",
-      "Condicao",
-      "Boleto emitido em",
-      "Mes",
     ];
-    const escapar = (v: string) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const corpo = [...dados.linhas, ...dados.receber].map((l) =>
+    const corpo = lista.map((l) =>
       [
         l.cliente,
         l.cidade,
-        l.servico ?? "",
-        BASE_CALCULO_LABEL[l.base],
-        numero(l.quantidade),
-        l.unidade,
+        l.servico,
+        numero(l.cargas),
+        numero(l.volumeM3),
+        BASE_LABEL[l.base],
         numero(l.valorUnitario),
-        numero(l.valor),
-        l.formaPagamento ?? "",
-        l.modalidade ?? "",
-        l.maquina ?? "",
-        l.direcao === "receber" ? "Cliente nos paga" : "Nos pagamos",
-        CONDICAO_LABEL[l.condicao ?? ""] ?? "",
-        l.boletoEmissao ? formatDateBR(l.boletoEmissao) : "",
-        rotuloMes(`${mes}-01`),
+        l.valor != null ? numero(l.valor) : "a conferir",
+        formatDateBR(l.vencimento),
+        CONDICAO_LABEL[l.condicao],
       ]
         .map(escapar)
         .join(";"),
@@ -416,18 +488,13 @@ export default function PagamentosMensais() {
       "TOTAL",
       "",
       "",
+      numero(cargasLista),
+      numero(volumeLista),
       "",
       "",
+      numero(totalLista),
       "",
-      "",
-      numero(dados.total),
-      "",
-      "",
-      "",
-      "",
-      "",
-      "",
-      rotuloMes(`${mes}-01`),
+      rotuloFiltro,
     ]
       .map(escapar)
       .join(";");
@@ -439,12 +506,12 @@ export default function PagamentosMensais() {
 
   return (
     <div className="space-y-4">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Pagamentos mensais</h1>
           <p className="text-sm text-muted-foreground">
-            Quanto devemos pagar a cada cliente no mês, com a base de cálculo e a forma de pagamento
-            acertada — pronto para enviar ao financeiro
+            Quanto pagar a cada cliente pelas cargas que entraram no mês, com a forma de pagamento
+            de cada um
           </p>
         </div>
         <div className="flex items-center gap-1">
@@ -466,506 +533,637 @@ export default function PagamentosMensais() {
             <ChevronRight className="h-4 w-4" />
           </Button>
           {carregando && <Loader2 className="ml-1 h-4 w-4 animate-spin text-muted-foreground" />}
-          <Button variant="outline" onClick={baixarCsv} disabled={dados.linhas.length === 0}>
-            <Download className="mr-1.5 h-4 w-4" /> Baixar CSV
-          </Button>
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <Card className="card-soft">
-          <CardHeader className="pb-2">
-            <CardDescription className="font-medium">Total a pagar</CardDescription>
-            <CardTitle className="text-3xl">{formatarReais(dados.total)}</CardTitle>
-            <p className="text-xs text-muted-foreground">
-              {dados.grupos.length} cliente{dados.grupos.length === 1 ? "" : "s"} ·{" "}
-              {dados.linhas.length} condiç{dados.linhas.length === 1 ? "ão" : "ões"} de pagamento
-            </p>
-          </CardHeader>
+          <CardContent className="flex items-start justify-between gap-3 p-4">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+                Total a pagar
+                <span className="ml-1 font-medium normal-case text-muted-foreground">
+                  (fechamento mensal)
+                </span>
+              </p>
+              <p className="mt-1 truncate text-2xl font-bold tabular-nums">
+                {formatarReais(dados.totalFechamento)}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {dados.clientesFechamento} cliente{dados.clientesFechamento === 1 ? "" : "s"} ·{" "}
+                {numero(dados.cargasFechamento)} carga{dados.cargasFechamento === 1 ? "" : "s"}
+              </p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
+              <Wallet className="h-4 w-4" />
+            </span>
+          </CardContent>
         </Card>
+
         <Card className="card-soft">
-          <CardHeader className="pb-2">
-            <CardDescription className="font-medium">A receber do cliente</CardDescription>
-            <CardTitle className="text-2xl text-sky-600 dark:text-sky-400">
-              {formatarReais(dados.totalReceber)}
-            </CardTitle>
-            <p className="text-xs text-muted-foreground">
-              {dados.receber.length + dados.receberAvulsos.length} condiç
-              {dados.receber.length + dados.receberAvulsos.length === 1 ? "ão" : "ões"} em que o
-              cliente nos paga
-            </p>
-          </CardHeader>
+          <CardContent className="flex items-start justify-between gap-3 p-4">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+                A conferir antes de pagar
+              </p>
+              <p className="mt-1 truncate text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
+                {formatarReais(dados.totalConferir)}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {dados.clientesConferir} cliente{dados.clientesConferir === 1 ? "" : "s"} ·{" "}
+                {numero(dados.cargasConferir)} carga{dados.cargasConferir === 1 ? "" : "s"}
+              </p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600 dark:bg-amber-950/60 dark:text-amber-400">
+              <AlertTriangle className="h-4 w-4" />
+            </span>
+          </CardContent>
         </Card>
+
         <Card className="card-soft">
-          <CardHeader className="pb-2">
-            <CardDescription className="font-medium">Pago por m³</CardDescription>
-            <CardTitle className="text-2xl">
-              {formatarReais(dados.porBase.m3.reduce((a, l) => a + l.valor, 0))}
-            </CardTitle>
-            <p className="text-xs text-muted-foreground">
-              {formatM3(dados.porBase.m3.reduce((a, l) => a + l.quantidade, 0))} m³ ·{" "}
-              {dados.porBase.m3.length} condiç{dados.porBase.m3.length === 1 ? "ão" : "ões"}
-            </p>
-          </CardHeader>
+          <CardContent className="flex items-start justify-between gap-3 p-4">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-primary">
+                Cargas no mês
+              </p>
+              <p className="mt-1 truncate text-2xl font-bold tabular-nums">
+                {numero(dados.cargasNoMes)}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {formatM3(dados.volumeNoMes)} m³ no volume · {dados.clientesComMovimento} cliente
+                {dados.clientesComMovimento === 1 ? "" : "s"} com movimento
+              </p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-accent text-primary">
+              <Truck className="h-4 w-4" />
+            </span>
+          </CardContent>
         </Card>
+
         <Card className="card-soft">
-          <CardHeader className="pb-2">
-            <CardDescription className="font-medium">Pago por tonelada</CardDescription>
-            <CardTitle className="text-2xl">
-              {formatarReais(dados.porBase.tonelada.reduce((a, l) => a + l.valor, 0))}
-            </CardTitle>
-            <p className="text-xs text-muted-foreground">
-              {formatM3(dados.porBase.tonelada.reduce((a, l) => a + l.quantidade, 0))} t ·{" "}
-              {dados.porBase.tonelada.length} condiç
-              {dados.porBase.tonelada.length === 1 ? "ão" : "ões"}
-            </p>
-          </CardHeader>
-        </Card>
-        <Card className="card-soft">
-          <CardHeader className="pb-2">
-            <CardDescription className="font-medium">Pago por carga</CardDescription>
-            <CardTitle className="text-2xl">
-              {formatarReais(dados.porBase.carga.reduce((a, l) => a + l.valor, 0))}
-            </CardTitle>
-            <p className="text-xs text-muted-foreground">
-              {formatM3(dados.porBase.carga.reduce((a, l) => a + l.quantidade, 0))} cargas ·{" "}
-              {dados.porBase.carga.length} condiç{dados.porBase.carga.length === 1 ? "ão" : "ões"}
-            </p>
-          </CardHeader>
+          <CardContent className="flex items-start justify-between gap-3 p-4">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-400">
+                Sem dados de pagamento
+              </p>
+              <p className="mt-1 truncate text-2xl font-bold tabular-nums text-rose-600 dark:text-rose-400">
+                {dados.semDados.length} cliente{dados.semDados.length === 1 ? "" : "s"}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {numero(dados.cargasSemDados)} carga{dados.cargasSemDados === 1 ? "" : "s"} sem
+                valor por carga cadastrado
+              </p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-rose-50 text-rose-600 dark:bg-rose-950/60 dark:text-rose-400">
+              <FileWarning className="h-4 w-4" />
+            </span>
+          </CardContent>
         </Card>
       </div>
 
       <Card className="card-soft">
-        <CardHeader className="pb-2">
+        <CardHeader className="pb-3">
           <CardTitle className="flex items-center gap-2 text-base">
-            <Wallet className="h-4 w-4 text-primary" /> Como o valor é calculado
+            <CreditCard className="h-4 w-4 text-primary" /> Resumo por forma de pagamento
           </CardTitle>
+          <CardDescription>
+            As formas diferentes de pagamento da carteira, com o total de cada uma. Só o fechamento
+            mensal entra no total a pagar do mês.
+          </CardDescription>
         </CardHeader>
-        <CardContent className="space-y-1 text-xs text-muted-foreground">
-          <p>
-            <b className="text-foreground">Por m³:</b> metros cúbicos que entraram no mês (coletas
-            lançadas) × valor por m³ combinado no cadastro.
-          </p>
-          <p>
-            <b className="text-foreground">Por tonelada:</b> peso do mês × valor por tonelada. O peso
-            vem do informado em Clientes → Pago → “Peso do mês”; quando não houver, usa a tonelagem
-            lançada nas planilhas.
-          </p>
-          <p>
-            <b className="text-foreground">Por carga:</b> número de cargas (viagens) do mês × valor
-            por carga.
-          </p>
-          <p>
-            Condições com <b className="text-foreground">valor fechado</b> (sem base de cálculo) não
-            entram no total — aparecem na conferência abaixo para você validar com o combinado.
-          </p>
-          <p>
-            <b className="text-foreground">Quem paga:</b> cada condição diz se nós pagamos o cliente
-            ou se o cliente nos paga. O que o cliente paga aparece em uma lista separada, com a data
-            de emissão do boleto.
-          </p>
-          <p>
-            <b className="text-foreground">Antecipação e trocou/pagou:</b> o cliente é detalhado
-            carga a carga (dia, cargas, m³ e valor) e, na antecipação, também a quantidade
-            antecipada combinada.
-          </p>
+        <CardContent>
+          <div className="overflow-hidden rounded-lg border">
+            <Table>
+              <TableHeader>
+                <TableRow className="bg-secondary/60 hover:bg-secondary/60">
+                  {["Forma de pagamento", "Clientes", "Cargas", "Valor", "Como tratar"].map((t) => (
+                    <TableHead
+                      key={t}
+                      className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+                    >
+                      {t}
+                    </TableHead>
+                  ))}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                <TableRow>
+                  <TableCell>
+                    <Badge variant="outline" className={BADGE_FECHAMENTO}>
+                      Fechamento mensal
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="tabular-nums">{dados.clientesFechamento}</TableCell>
+                  <TableCell className="tabular-nums">{numero(dados.cargasFechamento)}</TableCell>
+                  <TableCell className="font-semibold tabular-nums">
+                    {formatarReais(dados.totalFechamento)}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    Entra no total a pagar do mês. Vencimento no mês seguinte, no dia combinado com
+                    cada cliente.
+                  </TableCell>
+                </TableRow>
+                <TableRow>
+                  <TableCell>
+                    <Badge variant="outline" className={BADGE_ANTECIPACAO}>
+                      Antecipação de cargas
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="tabular-nums">{dados.resumoAntecipacao.clientes}</TableCell>
+                  <TableCell className="tabular-nums">
+                    {numero(dados.resumoAntecipacao.cargas)}
+                  </TableCell>
+                  <TableCell className="font-semibold tabular-nums">
+                    {formatarReais(dados.resumoAntecipacao.valor)}
+                  </TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    O cliente já pagou um pacote de cargas adiantado: conferir o saldo antes de
+                    pagar.
+                  </TableCell>
+                </TableRow>
+                {dados.resumoTrocou.clientes > 0 || dados.resumoTrocou.cargas > 0 ? (
+                  <TableRow>
+                    <TableCell>
+                      <Badge variant="outline" className={BADGE_TROCOU}>
+                        Trocou, pagou
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="tabular-nums">{dados.resumoTrocou.clientes}</TableCell>
+                    <TableCell className="tabular-nums">
+                      {numero(dados.resumoTrocou.cargas)}
+                    </TableCell>
+                    <TableCell className="font-semibold tabular-nums">
+                      {formatarReais(dados.resumoTrocou.valor)}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      O cliente é pago na hora da troca: conferir carga por carga antes de pagar.
+                    </TableCell>
+                  </TableRow>
+                ) : null}
+                <TableRow>
+                  <TableCell>
+                    <Badge variant="outline" className={BADGE_SEM_DADOS}>
+                      Sem dados de pagamento
+                    </Badge>
+                  </TableCell>
+                  <TableCell className="tabular-nums">{dados.semDados.length}</TableCell>
+                  <TableCell className="tabular-nums">{numero(dados.cargasSemDados)}</TableCell>
+                  <TableCell className="font-semibold text-muted-foreground">—</TableCell>
+                  <TableCell className="text-xs text-muted-foreground">
+                    Cadastrar o valor e a base de cálculo no cliente para entrar no fechamento.
+                  </TableCell>
+                </TableRow>
+              </TableBody>
+            </Table>
+          </div>
         </CardContent>
       </Card>
 
       <Card className="card-soft">
-        <CardHeader className="pb-2">
-          <CardTitle className="text-base">
-            Clientes a pagar — {mesLabel(mesIso)}
-            <Badge variant="secondary" className="ml-2 align-middle">
-              {formatarReais(dados.total)}
-            </Badge>
-          </CardTitle>
-          <CardDescription>
-            Quantidade lançada no mês × valor combinado, com a forma de pagamento de cada cliente.
-          </CardDescription>
+        <CardHeader className="gap-2 pb-3">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <CardTitle className="flex items-center gap-2 text-base">
+                <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                Lista para pagar — {rotuloFiltro}
+              </CardTitle>
+              <CardDescription className="mt-1 max-w-3xl">
+                Volume do mês ÷ capacidade da caçamba (carga cheia) × valor por carga. Vencimento no
+                mês seguinte, no dia combinado com cada cliente. Nas condições por m³ ou por
+                tonelada, o total usa o volume ou o peso do mês.
+              </CardDescription>
+            </div>
+            <div className="flex items-center gap-2">
+              <Select value={filtro} onValueChange={(v) => setFiltro(v as FiltroForma)}>
+                <SelectTrigger className="h-9 w-52">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="fechamento_mensal">Fechamento mensal</SelectItem>
+                  <SelectItem value="antecipacao">Antecipação e trocou, pagou</SelectItem>
+                  <SelectItem value="todas">Todas as formas</SelectItem>
+                </SelectContent>
+              </Select>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-9"
+                onClick={baixarCsv}
+                disabled={lista.length === 0}
+              >
+                <Download className="mr-1.5 h-4 w-4" /> Baixar CSV
+              </Button>
+            </div>
+          </div>
+          {dados.semPeso.length > 0 && (
+            <div className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-300">
+              <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+              <span>
+                {dados.semPeso.length} condiç{dados.semPeso.length === 1 ? "ão" : "ões"} por
+                tonelada estão fora do total: informe o peso do mês em Clientes → Pago → “Peso do
+                mês”.
+              </span>
+            </div>
+          )}
         </CardHeader>
-        <CardContent className="overflow-x-auto">
-          {dados.grupos.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Nenhuma condição de pagamento com dados completos neste mês.
-            </p>
-          ) : (
+        <CardContent>
+          <div className="overflow-hidden rounded-lg border">
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead>Cliente</TableHead>
-                  <TableHead>Serviço / base</TableHead>
-                  <TableHead className="text-right">Quantidade</TableHead>
-                  <TableHead className="text-right">Valor unitário</TableHead>
-                  <TableHead className="text-right">A pagar</TableHead>
-                  <TableHead>Forma de pagamento</TableHead>
+                <TableRow className="border-primary/20 hover:bg-transparent">
+                  {[
+                    "Cliente",
+                    "Cidade",
+                    "Serviço",
+                    "Cargas",
+                    "Volume",
+                    "Valor unitário",
+                    "Total",
+                    "Vencimento",
+                    "Forma de pagamento",
+                  ].map((t, i) => (
+                    <TableHead
+                      key={t}
+                      className={`bg-primary text-[11px] font-semibold uppercase tracking-wide text-primary-foreground ${
+                        i === 0 ? "rounded-tl-lg" : ""
+                      } ${i === 8 ? "rounded-tr-lg" : ""}`}
+                    >
+                      {t}
+                    </TableHead>
+                  ))}
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {dados.grupos.map((g) => (
-                  <Fragment key={g.clientId}>
-                    {g.linhas.map((l) => (
-                      <TableRow key={l.paymentId}>
-                        <TableCell className="align-top">
-                          <span className="font-medium">{l.cliente}</span>
-                          {l.cidade && (
-                            <span className="block text-xs text-muted-foreground">{l.cidade}</span>
-                          )}
-                        </TableCell>
-                        <TableCell className="align-top">
-                          <span className="text-sm">{BASE_CALCULO_LABEL[l.base]}</span>
-                          <span className="block text-xs text-muted-foreground">
-                            {l.servico || "serviço não informado"}
-                            {l.base === "tonelada" && !l.pesoInformado && " · peso da planilha"}
+                {lista.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={9} className="py-6 text-sm text-muted-foreground">
+                      Nenhum cliente em {rotuloFiltro.toLowerCase()} com movimento em{" "}
+                      {mesLabel(mesIso)}.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  lista.map((l) => (
+                    <TableRow key={l.paymentId}>
+                      <TableCell className="font-medium">
+                        {l.cliente}
+                        {l.quantidadeAntecipada ? (
+                          <span className="block text-[11px] text-muted-foreground">
+                            antecipação de {numero(l.quantidadeAntecipada)} carga
+                            {l.quantidadeAntecipada === 1 ? "" : "s"}
                           </span>
-                        </TableCell>
-                        <TableCell className="align-top text-right tabular-nums">
-                          {formatarQuantidade(l.base, {
-                            volumeM3: l.base === "m3" ? l.quantidade : 0,
-                            toneladas: l.base === "tonelada" ? l.quantidade : 0,
-                            cargas: l.base === "carga" ? l.quantidade : 0,
-                          })}
-                        </TableCell>
-                        <TableCell className="align-top text-right tabular-nums">
-                          {formatarReais(l.valorUnitario)}
-                          <span className="block text-xs text-muted-foreground">
-                            por {l.unidade === "cargas" ? "carga" : l.unidade}
+                        ) : null}
+                      </TableCell>
+                      <TableCell className="text-xs">{l.cidade || "—"}</TableCell>
+                      <TableCell className="text-xs">{l.servico}</TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        <span className="text-base font-semibold tabular-nums">
+                          {numero(l.cargas)}
+                        </span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          = {numero(l.cargas)} de {numero(l.capacidade, 0)} m³
+                        </span>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs tabular-nums">
+                        {formatM3(l.volumeM3)} m³
+                        {l.base === "tonelada" && (
+                          <span
+                            className={`block text-[11px] ${l.faltaPeso ? "text-amber-600 dark:text-amber-400" : "text-muted-foreground"}`}
+                          >
+                            {l.faltaPeso ? "peso não informado" : `${numero(l.toneladas)} t`}
                           </span>
-                        </TableCell>
-                        <TableCell className="align-top text-right font-semibold tabular-nums">
-                          {formatarReais(l.valor)}
-                        </TableCell>
-                        <TableCell className="align-top text-xs">
-                          <span>{l.formaPagamento || "—"}</span>
-                          {l.modalidade && (
-                            <span className="block text-muted-foreground">{l.modalidade}</span>
-                          )}
-                          {l.condicao && (
-                            <span className="block text-muted-foreground">
-                              {CONDICAO_LABEL[l.condicao]}
-                            </span>
-                          )}
-                          {l.maquina && l.maquina !== "_" && (
-                            <span className="block text-muted-foreground">máquina: {l.maquina}</span>
-                          )}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                    <TableRow className="bg-secondary/40">
-                      <TableCell colSpan={4} className="text-xs font-semibold">
-                        Total do cliente
+                        )}
                       </TableCell>
-                      <TableCell className="text-right font-bold tabular-nums">
-                        {formatarReais(g.total)}
+                      <TableCell className="whitespace-nowrap text-xs tabular-nums">
+                        {formatarReais(l.valorUnitario)}
+                        <span className="block text-[11px] text-muted-foreground">
+                          / {BASE_LABEL[l.base]}
+                        </span>
                       </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {g.formaPagamento || "—"}
+                      <TableCell className="whitespace-nowrap">
+                        {l.valor != null ? (
+                          <span className="font-bold tabular-nums">{formatarReais(l.valor)}</span>
+                        ) : (
+                          <span className="text-xs font-medium text-amber-600 dark:text-amber-400">
+                            a conferir
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs tabular-nums">
+                        {formatDateBR(l.vencimento)}
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant="outline"
+                          className={
+                            l.condicao === "fechamento_mensal"
+                              ? BADGE_FECHAMENTO
+                              : l.condicao === "antecipacao"
+                                ? BADGE_ANTECIPACAO
+                                : BADGE_TROCOU
+                          }
+                        >
+                          {CONDICAO_LABEL[l.condicao]}
+                        </Badge>
                       </TableCell>
                     </TableRow>
-                  </Fragment>
-                ))}
-                <TableRow>
-                  <TableCell colSpan={4} className="text-sm font-bold">
-                    Total do mês
-                  </TableCell>
-                  <TableCell className="text-right text-base font-bold tabular-nums text-primary">
-                    {formatarReais(dados.total)}
-                  </TableCell>
-                  <TableCell />
-                </TableRow>
+                  ))
+                )}
+                {lista.length > 0 && (
+                  <TableRow className="bg-secondary/40 hover:bg-secondary/40">
+                    <TableCell colSpan={3} className="text-xs font-semibold">
+                      Total da lista
+                    </TableCell>
+                    <TableCell className="text-xs font-semibold tabular-nums">
+                      {numero(cargasLista)}
+                    </TableCell>
+                    <TableCell className="text-xs font-semibold tabular-nums">
+                      {formatM3(volumeLista)} m³
+                    </TableCell>
+                    <TableCell />
+                    <TableCell className="text-sm font-bold tabular-nums text-primary">
+                      {formatarReais(totalLista)}
+                    </TableCell>
+                    <TableCell colSpan={2} />
+                  </TableRow>
+                )}
               </TableBody>
             </Table>
-          )}
+          </div>
         </CardContent>
       </Card>
 
-      {(dados.receber.length > 0 || dados.receberAvulsos.length > 0) && (
-        <Card className="card-soft">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">
-              Clientes que devem nos pagar
-              <Badge variant="secondary" className="ml-2 align-middle">
-                {formatarReais(dados.totalReceber)}
-              </Badge>
-            </CardTitle>
-            <CardDescription>
-              Condições em que o cliente paga a Multiplus — valor calculado pela quantidade do mês e
-              o valor combinado, com a data de emissão do boleto.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="overflow-x-auto">
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Cliente</TableHead>
-                  <TableHead>Base do cálculo</TableHead>
-                  <TableHead className="text-right">Quantidade</TableHead>
-                  <TableHead className="text-right">Valor unitário</TableHead>
-                  <TableHead className="text-right">Valor a receber</TableHead>
-                  <TableHead>Condição</TableHead>
-                  <TableHead>Boleto emitido em</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {dados.receber.map((l) => (
-                  <TableRow key={l.paymentId}>
-                    <TableCell className="text-sm font-medium">{l.cliente}</TableCell>
-                    <TableCell className="text-xs">{BASE_CALCULO_LABEL[l.base]}</TableCell>
-                    <TableCell className="text-right text-xs tabular-nums">
-                      {formatarQuantidade(l.base, {
-                        volumeM3: l.base === "m3" ? l.quantidade : 0,
-                        toneladas: l.base === "tonelada" ? l.quantidade : 0,
-                        cargas: l.base === "carga" ? l.quantidade : 0,
-                      })}
-                    </TableCell>
-                    <TableCell className="text-right text-xs tabular-nums">
-                      {formatarReais(l.valorUnitario)}
-                    </TableCell>
-                    <TableCell className="text-right font-semibold tabular-nums">
-                      {formatarReais(l.valor)}
-                    </TableCell>
-                    <TableCell className="text-xs">
-                      {l.condicao ? CONDICAO_LABEL[l.condicao] : "—"}
-                      {l.maquina && l.maquina !== "_" && (
-                        <span className="block text-muted-foreground">máquina: {l.maquina}</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs">
-                      {l.boletoEmissao ? formatDateBR(l.boletoEmissao) : "não informado"}
-                    </TableCell>
-                  </TableRow>
-                ))}
-                {dados.receberAvulsos.map((r, i) => (
-                  <TableRow key={`avulso-${i}`}>
-                    <TableCell className="text-sm font-medium">{r.cliente}</TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
-                      valor fechado (sem base)
-                    </TableCell>
-                    <TableCell colSpan={2} className="text-right text-xs text-muted-foreground">
-                      conferir pelo combinado
-                    </TableCell>
-                    <TableCell className="text-right font-semibold">{r.valor}</TableCell>
-                    <TableCell className="text-xs">
-                      {r.condicao ? CONDICAO_LABEL[r.condicao] : r.modalidade || "—"}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs">
-                      {r.boletoEmissao ? formatDateBR(r.boletoEmissao) : "não informado"}
-                    </TableCell>
-                  </TableRow>
-                ))}
-                <TableRow>
-                  <TableCell colSpan={4} className="text-sm font-bold">
-                    Total a receber
-                  </TableCell>
-                  <TableCell className="text-right text-base font-bold tabular-nums text-sky-600 dark:text-sky-400">
-                    {formatarReais(dados.totalReceber)}
-                  </TableCell>
-                  <TableCell colSpan={2} />
-                </TableRow>
-              </TableBody>
-            </Table>
-          </CardContent>
-        </Card>
-      )}
-
-      {dados.detalhados.length > 0 && (
-        <Card className="card-soft">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">Detalhamento por carga — antecipação e trocou/pagou</CardTitle>
-            <CardDescription>
-              Para estes clientes o pagamento é conferido carga a carga: dia, nº de cargas, m³ de
-              cada carga e valor, já com o total do mês.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {dados.detalhados.map((d) => (
+      <Card className="card-soft">
+        <CardHeader className="pb-3">
+          <CardTitle className="flex items-center gap-2 text-base">
+            <HandCoins className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+            Antecipação e trocou, pagou — carga por carga
+          </CardTitle>
+          <CardDescription>
+            Quem paga na hora da troca ou já pagou um pacote antecipado. Cada linha mostra o dia da
+            carga, a metragem que entrou e o valor correspondente naquele dia.
+          </CardDescription>
+        </CardHeader>
+        <CardContent className="space-y-3">
+          {dados.detalhados.length === 0 ? (
+            <p className="rounded-lg border border-dashed px-3 py-6 text-center text-sm text-muted-foreground">
+              Nenhum cliente com antecipação ou trocou, pagou em {mesLabel(mesIso)}. Defina a
+              condição no cadastro do cliente (ícone de lápis → Pago) para ver o detalhamento carga a
+              carga aqui.
+            </p>
+          ) : (
+            dados.detalhados.map((d) => (
               <div key={d.paymentId} className="overflow-hidden rounded-lg border">
-                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-secondary/40 px-3 py-2">
+                <div className="flex flex-wrap items-start justify-between gap-3 border-b bg-secondary/40 px-3 py-2.5">
                   <div>
-                    <span className="text-sm font-semibold">{d.cliente}</span>
-                    <Badge variant="secondary" className="ml-2">
-                      {CONDICAO_LABEL[d.condicao]}
-                    </Badge>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold">{d.cliente}</span>
+                      <Badge
+                        variant="outline"
+                        className={d.condicao === "antecipacao" ? BADGE_ANTECIPACAO : BADGE_TROCOU}
+                      >
+                        {CONDICAO_LABEL[d.condicao]}
+                      </Badge>
+                      {d.cidade && (
+                        <span className="text-xs text-muted-foreground">{d.cidade}</span>
+                      )}
+                    </div>
                     <span className="mt-0.5 block text-[11px] text-muted-foreground">
-                      {BASE_CALCULO_LABEL[d.base]} · {formatarReais(d.valorUnitario)} por{" "}
-                      {UNIDADE[d.base] === "cargas" ? "carga" : UNIDADE[d.base]}
                       {d.quantidadeAntecipada
-                        ? ` · antecipação de ${formatarQuantidade("carga", {
-                            volumeM3: 0,
-                            toneladas: 0,
-                            cargas: d.quantidadeAntecipada,
-                          })}`
-                        : ""}
+                        ? `antecipação de ${numero(d.quantidadeAntecipada)} carga${
+                            d.quantidadeAntecipada === 1 ? "" : "s"
+                          }`
+                        : "carga por carga no mês"}
                     </span>
                   </div>
-                  <div className="text-right text-xs">
-                    <span className="block text-muted-foreground">
-                      {d.cargas.length} dia(s) · {d.totalCargas} carga(s) · {formatM3(d.totalM3)} m³
+                  <div className="text-right text-xs text-muted-foreground">
+                    <span className="block">
+                      {d.totalCargas} carga{d.totalCargas === 1 ? "" : "s"} ·{" "}
+                      {formatM3(d.totalM3)} m³ · {formatarReais(d.valorUnitario)} /{" "}
+                      {BASE_LABEL[d.base]} · total{" "}
+                      <b className="text-sm text-foreground">
+                        {d.totalValor != null ? formatarReais(d.totalValor) : "a conferir"}
+                      </b>
                     </span>
-                    <b className="text-sm tabular-nums">{formatarReais(d.totalValor)}</b>
                   </div>
                 </div>
                 <Table>
                   <TableHeader>
-                    <TableRow>
-                      <TableHead>Dia</TableHead>
-                      <TableHead className="text-right">Cargas</TableHead>
-                      <TableHead className="text-right">m³</TableHead>
-                      <TableHead className="text-right">Valor</TableHead>
+                    <TableRow className="bg-secondary/30 hover:bg-secondary/30">
+                      {["Dia", "Cargas", "Metragem", "Equivalente", "Valor"].map((t, i) => (
+                        <TableHead
+                          key={t}
+                          className={`text-[11px] font-semibold uppercase tracking-wide text-muted-foreground ${
+                            i > 0 ? "text-right" : ""
+                          }`}
+                        >
+                          {t}
+                        </TableHead>
+                      ))}
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {d.cargas.length === 0 ? (
-                      <TableRow>
-                        <TableCell colSpan={4} className="text-xs text-muted-foreground">
-                          Sem coletas lançadas neste mês.
+                    {d.dias.map((dia) => (
+                      <TableRow key={`${d.paymentId}-${dia.dia}`}>
+                        <TableCell className="whitespace-nowrap text-xs">
+                          {formatDateBR(dia.dia)}
+                        </TableCell>
+                        <TableCell className="text-right text-xs tabular-nums">
+                          {dia.cargas}
+                        </TableCell>
+                        <TableCell className="text-right text-xs tabular-nums">
+                          {formatM3(dia.volumeM3)} m³
+                        </TableCell>
+                        <TableCell className="text-right text-xs tabular-nums">
+                          {numero(dia.equivalente)}
+                        </TableCell>
+                        <TableCell className="text-right text-xs font-medium tabular-nums">
+                          {dia.valor != null ? formatarReais(dia.valor) : "—"}
                         </TableCell>
                       </TableRow>
-                    ) : (
-                      d.cargas.map((c, i) => (
-                        <TableRow key={`${d.paymentId}-${c.dia}-${i}`}>
-                          <TableCell className="whitespace-nowrap text-xs">
-                            {formatDateBR(c.dia)}
-                          </TableCell>
-                          <TableCell className="text-right text-xs tabular-nums">
-                            {c.cargas}
-                          </TableCell>
-                          <TableCell className="text-right text-xs tabular-nums">
-                            {formatM3(c.volumeM3)} m³
-                          </TableCell>
-                          <TableCell className="text-right text-xs tabular-nums">
-                            {c.valor != null ? formatarReais(c.valor) : "—"}
-                          </TableCell>
-                        </TableRow>
-                      ))
-                    )}
+                    ))}
+                    <TableRow className="bg-secondary/40 hover:bg-secondary/40">
+                      <TableCell className="text-xs font-semibold">Total do cliente</TableCell>
+                      <TableCell className="text-right text-xs font-semibold tabular-nums">
+                        {d.totalCargas}
+                      </TableCell>
+                      <TableCell className="text-right text-xs font-semibold tabular-nums">
+                        {formatM3(d.totalM3)} m³
+                      </TableCell>
+                      <TableCell className="text-right text-xs font-semibold tabular-nums">
+                        {numero(d.totalEquivalente)}
+                      </TableCell>
+                      <TableCell className="text-right text-sm font-bold tabular-nums">
+                        {d.totalValor != null ? formatarReais(d.totalValor) : "a conferir"}
+                      </TableCell>
+                    </TableRow>
                   </TableBody>
                 </Table>
               </div>
-            ))}
-          </CardContent>
-        </Card>
-      )}
+            ))
+          )}
+        </CardContent>
+      </Card>
 
-      {dados.pendentes.length > 0 && (
+      {dados.semPeso.length > 0 && (
         <Card className="card-soft">
           <CardHeader className="pb-2">
-            <CardTitle className="text-base">Falta informar para calcular</CardTitle>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+              Por tonelada, sem peso do mês
+            </CardTitle>
             <CardDescription>
-              Condições com base definida, mas sem valor unitário ou sem quantidade no mês — não
-              entram no total até serem completadas no cadastro do cliente.
+              Condições por tonelada que ainda não têm o peso de {mesLabel(mesIso)} informado — não
+              entram no total até o peso ser lançado em Clientes → Pago → “Peso do mês”.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Cliente</TableHead>
-                  <TableHead>Base</TableHead>
-                  <TableHead>O que falta</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {dados.pendentes.map((p, i) => (
-                  <TableRow key={`${p.cliente}-${p.base}-${i}`}>
-                    <TableCell className="font-medium">{p.cliente}</TableCell>
-                    <TableCell>{BASE_CALCULO_LABEL[p.base]}</TableCell>
-                    <TableCell className="text-muted-foreground">{p.motivo}</TableCell>
+            <div className="max-h-72 overflow-auto rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-secondary/60 hover:bg-secondary/60">
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Cliente
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Cidade
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Valor por tonelada
+                    </TableHead>
+                    <TableHead className="text-right text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Volume do mês
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {dados.semPeso.map((l) => (
+                    <TableRow key={l.paymentId}>
+                      <TableCell className="py-2 text-sm font-medium">{l.cliente}</TableCell>
+                      <TableCell className="py-2 text-xs">{l.cidade || "—"}</TableCell>
+                      <TableCell className="py-2 text-xs tabular-nums">
+                        {formatarReais(l.valorUnitario)} / t
+                      </TableCell>
+                      <TableCell className="py-2 text-right text-xs tabular-nums">
+                        {formatM3(l.volumeM3)} m³
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           </CardContent>
         </Card>
       )}
 
-      {dados.semMovimento.length > 0 && (
+      {dados.receber.length > 0 && (
         <Card className="card-soft">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">Sem movimento no mês (nada a pagar)</CardTitle>
+          <CardHeader className="pb-3">
+            <CardTitle className="flex items-center gap-2 text-base">
+              <Receipt className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+              Clientes que pagam a Multiplus
+            </CardTitle>
             <CardDescription>
-              Condições já configuradas, mas o cliente não teve coleta em {mesLabel(mesIso)}.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">
-            {dados.semMovimento
-              .map((m) => `${m.cliente} (${BASE_CALCULO_LABEL[m.base].toLowerCase()})`)
-              .join(" · ")}
-          </CardContent>
-        </Card>
-      )}
-
-      {dados.semBase.length > 0 && (
-        <Card className="card-soft">
-          <CardHeader className="pb-2">
-            <CardTitle className="text-base">Condições com valor fechado (sem base de cálculo)</CardTitle>
-            <CardDescription>
-              Pagamentos combinados por valor fixo, locação ou “a receber”. Confira o combinado antes
-              de lançar no financeiro.
+              Valores mensais combinados em que o cliente paga a Multiplus, com a data de emissão do
+              boleto quando informada.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Cliente</TableHead>
-                  <TableHead>Valor combinado</TableHead>
-                  <TableHead>Serviço</TableHead>
-                  <TableHead>Modalidade</TableHead>
-                  <TableHead>Forma de pagamento</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {dados.semBase.map((p, i) => (
-                  <TableRow key={`${p.cliente}-${i}`}>
-                    <TableCell className="font-medium">{p.cliente}</TableCell>
-                    <TableCell>{p.valor}</TableCell>
-                    <TableCell className="text-xs">{p.servico || "—"}</TableCell>
-                    <TableCell className="text-xs">{p.modalidade || "—"}</TableCell>
-                    <TableCell className="text-xs">
-                      <span>{p.formaPagamento || "—"}</span>
-                      {p.maquina && p.maquina !== "_" && (
-                        <span className="block text-muted-foreground">máquina: {p.maquina}</span>
-                      )}
+            <div className="overflow-hidden rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-secondary/60 hover:bg-secondary/60">
+                    {["Cliente", "Cidade", "Valor mensal", "Boleto emitido em"].map((t, i) => (
+                      <TableHead
+                        key={t}
+                        className={`text-[11px] font-semibold uppercase tracking-wide text-muted-foreground ${
+                          i === 2 ? "text-right" : ""
+                        }`}
+                      >
+                        {t}
+                      </TableHead>
+                    ))}
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {dados.receber.map((r) => (
+                    <TableRow key={r.paymentId}>
+                      <TableCell className="font-medium">{r.cliente}</TableCell>
+                      <TableCell className="text-xs">{r.cidade || "—"}</TableCell>
+                      <TableCell className="text-right font-semibold tabular-nums">
+                        {formatarReais(r.valor)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap text-xs">
+                        {r.boletoEmissao ? (
+                          formatDateBR(r.boletoEmissao)
+                        ) : (
+                          <span className="text-muted-foreground">não informado</span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                  <TableRow className="bg-secondary/40 hover:bg-secondary/40">
+                    <TableCell colSpan={2} className="text-xs font-semibold">
+                      Total a receber
                     </TableCell>
+                    <TableCell className="text-right text-sm font-bold tabular-nums text-sky-700 dark:text-sky-400">
+                      {formatarReais(dados.totalReceber)}
+                    </TableCell>
+                    <TableCell />
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableBody>
+              </Table>
+            </div>
           </CardContent>
         </Card>
       )}
 
-      {dados.semCondicao.length > 0 && (
+      {dados.semDados.length > 0 && (
         <Card className="card-soft">
           <CardHeader className="pb-2">
-            <CardTitle className="text-base">Com volume no mês, mas sem condição de pagamento</CardTitle>
+            <CardTitle className="flex items-center gap-2 text-base">
+              <FileWarning className="h-4 w-4 text-rose-600 dark:text-rose-400" />
+              Clientes com movimento e sem valor cadastrado
+            </CardTitle>
             <CardDescription>
-              Estes clientes tiveram coleta em {mesLabel(mesIso)} e não têm valor de pagamento
-              cadastrado — confira se é o caso de não pagar por carga/volume.
+              Tiveram carga em {mesLabel(mesIso)} e não têm valor por carga, m³ ou tonelada
+              cadastrado. Ficam fora do total até o cadastro ser completado em Clientes → Pago.
             </CardDescription>
           </CardHeader>
           <CardContent>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Cliente</TableHead>
-                  <TableHead className="text-right">Volume no mês</TableHead>
-                  <TableHead className="text-right">Toneladas</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {dados.semCondicao.map((c) => (
-                  <TableRow key={c.cliente}>
-                    <TableCell className="font-medium">{c.cliente}</TableCell>
-                    <TableCell className="text-right tabular-nums">{formatM3(c.volumeM3)} m³</TableCell>
-                    <TableCell className="text-right tabular-nums">
-                      {c.toneladas ? `${formatM3(c.toneladas)} t` : "—"}
-                    </TableCell>
+            <div className="max-h-72 overflow-auto rounded-lg border">
+              <Table>
+                <TableHeader>
+                  <TableRow className="bg-secondary/60 hover:bg-secondary/60">
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Cliente
+                    </TableHead>
+                    <TableHead className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Cidade
+                    </TableHead>
+                    <TableHead className="text-right text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Volume do mês
+                    </TableHead>
+                    <TableHead className="text-right text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      Cargas equivalentes
+                    </TableHead>
                   </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+                </TableHeader>
+                <TableBody>
+                  {dados.semDados.map((c) => (
+                    <TableRow key={c.clientId}>
+                      <TableCell className="py-2 text-sm font-medium">{c.cliente}</TableCell>
+                      <TableCell className="py-2 text-xs">{c.cidade || "—"}</TableCell>
+                      <TableCell className="py-2 text-right text-xs tabular-nums">
+                        {formatM3(c.volumeM3)} m³
+                      </TableCell>
+                      <TableCell className="py-2 text-right text-xs tabular-nums">
+                        {numero(c.cargas)}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </div>
           </CardContent>
         </Card>
       )}
