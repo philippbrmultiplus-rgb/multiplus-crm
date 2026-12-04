@@ -38,18 +38,14 @@ export function ClientPaymentsDialog({
   client: Client | null;
   onClose: () => void;
 }) {
-  const { state, loadClientColetas, loadPaymentWeights } = useData();
+  const { state, loadClientColetas } = useData();
   const [meses, setMeses] = useState<MesColetado[]>([]);
   const [mesEscolhido, setMesEscolhido] = useState("");
-  /** peso informado em cada condição, por mês ("pag|mês" -> toneladas) */
-  const [pesos, setPesos] = useState<Record<string, number>>({});
-
   const clientId = client?.id ?? "";
 
   useEffect(() => {
     setMeses([]);
     setMesEscolhido("");
-    setPesos({});
     if (!clientId) return;
     let ativo = true;
     void loadClientColetas(clientId).then((linhas) => {
@@ -58,16 +54,10 @@ export function ClientPaymentsDialog({
       setMeses(agrupado);
       setMesEscolhido(agrupado[0]?.mes ?? "");
     });
-    void loadPaymentWeights(clientId).then((lista) => {
-      if (!ativo) return;
-      const mapa: Record<string, number> = {};
-      for (const w of lista) mapa[`${w.paymentId}|${w.month}`] = w.toneladas;
-      setPesos(mapa);
-    });
     return () => {
       ativo = false;
     };
-  }, [clientId, loadClientColetas, loadPaymentWeights]);
+  }, [clientId, loadClientColetas]);
 
   const mes = useMemo(
     () => meses.find((m) => m.mes === mesEscolhido) ?? meses[0] ?? null,
@@ -86,16 +76,9 @@ export function ClientPaymentsDialog({
   };
   const mesVisao = mes ?? mesVazio;
 
-  /** quantidades do mês com o peso informado na condição (quando houver) */
-  const quantidadesDe = (p: (typeof pagamentos)[number]) => {
-    const base = mes ?? mesVazio;
-    if (p.base !== "tonelada") return base;
-    const peso = pesos[`${p.id}|${base.mes}`];
-    return peso != null ? { ...base, toneladas: peso } : base;
-  };
-
+  /** o peso por tonelada vem do histórico das coletas (planilha PESO), sem edição manual */
   const total = pagamentos.reduce(
-    (acc, p) => acc + (valorAPagarDoMes(p.base, p.valorUnitario, quantidadesDe(p) ?? mesVazio) ?? 0),
+    (acc, p) => acc + (valorAPagarDoMes(p.base, p.valorUnitario, mesVisao) ?? 0),
     0,
   );
 
@@ -137,7 +120,7 @@ export function ClientPaymentsDialog({
             )}
 
             {pagamentos.map((p) => {
-              const quantidades = quantidadesDe(p);
+              const quantidades = mesVisao;
               const calculado = p.base
                 ? valorAPagarDoMes(p.base, p.valorUnitario, quantidades)
                 : null;

@@ -1162,8 +1162,6 @@ function EditClientDialog({
     saveClientPayment,
     deleteClientPayment,
     loadClientColetas,
-    loadPaymentWeights,
-    savePaymentWeight,
   } = useData();
   const [name, setName] = useState(client?.name ?? "");
   const [address, setAddress] = useState(client?.address ?? "");
@@ -1241,9 +1239,6 @@ function EditClientDialog({
   const [removidos, setRemovidos] = useState<string[]>([]);
   const [meses, setMeses] = useState<MesColetado[]>([]);
   const [mesEscolhido, setMesEscolhido] = useState("");
-  /** peso já informado em cada condição de pagamento, por mês ("pag|mês" -> toneladas) */
-  const [pesos, setPesos] = useState<Record<string, number>>({});
-
   // volume/peso/cargas lançados por mês — base do valor a pagar
   useEffect(() => {
     if (!client) {
@@ -1257,16 +1252,10 @@ function EditClientDialog({
       setMeses(agrupado);
       setMesEscolhido(agrupado[0]?.mes ?? "");
     });
-    void loadPaymentWeights(client.id).then((lista) => {
-      if (!ativo) return;
-      const mapa: Record<string, number> = {};
-      for (const w of lista) mapa[`${w.paymentId}|${w.month}`] = w.toneladas;
-      setPesos(mapa);
-    });
     return () => {
       ativo = false;
     };
-  }, [client, loadClientColetas, loadPaymentWeights]);
+  }, [client, loadClientColetas]);
 
   const mesAtual = meses.find((m) => m.mes === mesEscolhido) ?? meses[0] ?? null;
 
@@ -1278,33 +1267,28 @@ function EditClientDialog({
     cargas: 0,
   };
   const mesDoCalculo = mesCalculo.mes;
+  /** peso do mês como texto, vindo do histórico (planilha PESO) */
+  const pesoHistoricoTexto = mesCalculo.toneladas
+    ? String(Math.round(mesCalculo.toneladas * 1000) / 1000).replace(".", ",")
+    : "";
 
   /**
-   * Ao abrir (ou trocar o mês), o peso de cada condição por tonelada começa com o
-   * valor já salvo para aquele mês; na falta dele, com a tonelagem lançada nas coletas.
+   * Ao abrir (ou trocar o mês), o peso de cada condição por tonelada é o peso
+   * lançado no histórico das coletas (planilha PESO). Não há edição manual.
    */
   useEffect(() => {
     if (!mesDoCalculo) return;
     setPagamentos((prev) =>
       prev.map((p) => {
         if (p.base !== "tonelada") return p;
-        const salvo = pesos[`${p.id}|${mesDoCalculo}`];
-        const valor = salvo ?? mesCalculo.toneladas ?? 0;
+        const valor = mesCalculo.toneladas ?? 0;
         return {
           ...p,
           peso: valor ? String(Math.round(valor * 1000) / 1000).replace(".", ",") : "",
         };
       }),
     );
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- só quando entra o mês ou os pesos salvos
-  }, [mesDoCalculo, pesos]);
-
-  /** quantidades do mês já com o peso informado na condição */
-  const quantidadesComPeso = (p: PagamentoDraft): MesColetado => {
-    if (p.base !== "tonelada") return mesCalculo;
-    const peso = parseValorUnitario(p.peso);
-    return { ...mesCalculo, toneladas: peso ?? 0 };
-  };
+  }, [mesDoCalculo, mesCalculo.toneladas]);
 
   const SEG_NONE = "__none__";
   const segOptions = useMemo(
@@ -1394,21 +1378,6 @@ function EditClientDialog({
           p.condicao === "antecipacao" ? quantidadeAntecipadaNum : null,
         boletoEmissao: p.direcao === "receber" ? p.boletoEmissao || null : null,
       });
-    }
-    // peso do mês informado nas condições por tonelada (depois de gravar a condição)
-    for (const p of pagamentos) {
-      if (p.base !== "tonelada") continue;
-      const peso = parseValorUnitario(p.peso);
-      const erro = await savePaymentWeight({
-        paymentId: p.id,
-        clientId: client.id,
-        month: mesCalculo.mes,
-        toneladas: peso != null && peso > 0 ? peso : null,
-      });
-      if (erro) {
-        console.error("salvar peso do pagamento:", erro);
-        toast.error("Não foi possível salvar o peso do mês", { description: erro });
-      }
     }
     onSave({
       name,
@@ -1763,23 +1732,22 @@ function EditClientDialog({
                   <div className="space-y-1.5">
                     <Label className="text-xs">Peso do mês (t)</Label>
                     <Input
-                      inputMode="decimal"
-                      value={p.peso}
-                      disabled={!parseValorUnitario(p.valorUnitario)}
-                      onChange={(e) => atualizarPagamento(p.id, { peso: e.target.value })}
-                      placeholder={
-                        parseValorUnitario(p.valorUnitario)
-                          ? "0,0"
-                          : "informe o valor por tonelada"
-                      }
+                      value={p.peso || pesoHistoricoTexto}
+                      readOnly
+                      disabled
+                      className="bg-muted/50"
+                      placeholder="sem peso lançado no histórico"
                     />
+                    <p className="text-[11px] leading-tight text-muted-foreground">
+                      Peso lançado pela planilha PESO no histórico do mês — não editável.
+                    </p>
                   </div>
                 )}
               </div>
               {p.base &&
                 (() => {
                   const base = p.base as BaseCalculo;
-                  const quantidades = quantidadesComPeso(p);
+                  const quantidades = mesCalculo;
                   const unitario = parseValorUnitario(p.valorUnitario);
                   const quantidade = quantidadeDaBase(base, quantidades);
                   const valor = valorAPagarDoMes(base, unitario, quantidades);
@@ -1821,7 +1789,7 @@ function EditClientDialog({
                   const aviso = !unitario
                     ? `${rotuloMes(mesCalculo.mes)}: ${formatarQuantidade(base, quantidades)} lançados — informe o valor para calcular.`
                     : base === "tonelada" && quantidade <= 0
-                      ? `${rotuloMes(mesCalculo.mes)}: informe o peso do mês para calcular o valor.`
+                      ? `${rotuloMes(mesCalculo.mes)}: sem peso lançado no histórico para calcular o valor.`
                       : quantidade <= 0
                         ? `${rotuloMes(mesCalculo.mes)}: sem ${BASE_CALCULO_UNIDADE[base].replace("por ", "")} lançado no mês.`
                         : `${rotuloMes(mesCalculo.mes)}: ${formatarQuantidade(base, quantidades)} × ${formatarReais(unitario ?? 0)}`;
@@ -1840,7 +1808,7 @@ function EditClientDialog({
               .map((p) => {
                 if (!p.base) return null;
                 const base = p.base as BaseCalculo;
-                const quantidades = quantidadesComPeso(p);
+                const quantidades = mesCalculo;
                 const unitario = parseValorUnitario(p.valorUnitario);
                 const valor = valorAPagarDoMes(base, unitario, quantidades);
                 if (valor == null || unitario == null) return null;

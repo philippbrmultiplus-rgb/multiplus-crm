@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -18,7 +18,6 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import {
   Select,
   SelectContent,
@@ -36,7 +35,7 @@ import {
 } from "@/components/ui/table";
 import { useData } from "@/lib/DataContext";
 import { formatDateBR, formatM3, MESES, mesLabel } from "@/lib/geo";
-import { formatarReais, parseNumero } from "@/lib/pagamento";
+import { formatarReais } from "@/lib/pagamento";
 import type { BaseCalculo, Client, ClientPayment, CondicaoPagamento } from "@/lib/types";
 
 /** capacidade da caçamba cheia usada como referência de carga (Roll On padrão) */
@@ -188,10 +187,7 @@ interface ReceberLinha {
 type FiltroForma = "fechamento_mensal" | "antecipacao" | "todas";
 
 export default function PagamentosMensais() {
-  const { state, role, carregarColetasDetalheDoMes, carregarPesosDoMes, savePaymentWeight } =
-    useData();
-  /** só o coordenador pode gravar o peso do mês (regra também aplicada no banco) */
-  const podeEditarPeso = role === "coordenador";
+  const { state, carregarColetasDetalheDoMes } = useData();
   const [mes, setMes] = useState(mesFechado);
   const [coletas, setColetas] = useState<
     Array<{
@@ -203,11 +199,6 @@ export default function PagamentosMensais() {
       note: string;
     }>
   >([]);
-  const [pesos, setPesos] = useState<Record<string, number>>({});
-  const [pesosTexto, setPesosTexto] = useState<Record<string, string>>({});
-  const [salvandoPeso, setSalvandoPeso] = useState<Record<string, boolean>>({});
-  const pesosSalvos = useRef<Record<string, number>>({});
-  const mesAtual = useRef(mes);
   const [carregando, setCarregando] = useState(true);
   const [filtro, setFiltro] = useState<FiltroForma>("fechamento_mensal");
   const [linhaDetalhe, setLinhaDetalhe] = useState<LinhaPagamento | null>(null);
@@ -215,28 +206,15 @@ export default function PagamentosMensais() {
   useEffect(() => {
     let ativo = true;
     setCarregando(true);
-    void Promise.all([carregarColetasDetalheDoMes(mes), carregarPesosDoMes(mes)]).then(
-      ([linhasColetas, listaPesos]) => {
-        if (!ativo) return;
-        mesAtual.current = mes;
-        setColetas(linhasColetas);
-        const mapa: Record<string, number> = {};
-        const texto: Record<string, string> = {};
-        for (const p of listaPesos) {
-          mapa[p.paymentId] = p.toneladas;
-          texto[p.paymentId] = p.toneladas.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
-        }
-        pesosSalvos.current = mapa;
-        setPesos(mapa);
-        setPesosTexto(texto);
-        setSalvandoPeso({});
-        setCarregando(false);
-      },
-    );
+    void carregarColetasDetalheDoMes(mes).then((linhasColetas) => {
+      if (!ativo) return;
+      setColetas(linhasColetas);
+      setCarregando(false);
+    });
     return () => {
       ativo = false;
     };
-  }, [mes, carregarColetasDetalheDoMes, carregarPesosDoMes]);
+  }, [mes, carregarColetasDetalheDoMes]);
 
   const clientes = useMemo(() => {
     const mapa = new Map<string, Client>();
@@ -308,7 +286,7 @@ export default function PagamentosMensais() {
       if (quantidade.volumeM3 <= 0) continue;
 
       const condicao = condicaoEfetiva(p, cliente) ?? "fechamento_mensal";
-      const toneladas = pesos[p.id] ?? quantidade.toneladas;
+      const toneladas = quantidade.toneladas;
       const cargas = capacidade > 0 ? arredondar(quantidade.volumeM3 / capacidade) : 0;
 
       let valor: number | null;
@@ -463,7 +441,7 @@ export default function PagamentosMensais() {
       clientesComMovimento: quantidadesPorCliente.size,
       semPeso: linhas.filter((l) => l.faltaPeso),
     };
-  }, [state.payments, clientes, quantidadesPorCliente, pesos, cargasPorCliente, mes]);
+  }, [state.payments, clientes, quantidadesPorCliente, cargasPorCliente, mes]);
 
   const lista = useMemo(() => {
     if (filtro === "fechamento_mensal") return dados.fechamento;
@@ -571,87 +549,6 @@ export default function PagamentosMensais() {
     XLSX.utils.book_append_sheet(wb, ws, mes);
     XLSX.writeFile(wb, `pagamentos-${mes}.xlsx`);
     toast.success(`${lista.length} cliente(s) exportado(s) para Excel.`);
-  };
-
-  /** digita o peso: recalcula o total no mesmo instante */
-  const atualizarPeso = (linha: LinhaPagamento, texto: string) => {
-    setPesosTexto((prev) => ({ ...prev, [linha.paymentId]: texto }));
-    const n = parseNumero(texto);
-    setPesos((prev) => {
-      const next = { ...prev };
-      if (n != null && n > 0) next[linha.paymentId] = n;
-      else delete next[linha.paymentId];
-      return next;
-    });
-  };
-
-  /** grava o peso do mês (e limpa quando o campo é esvaziado) */
-  const salvarPeso = async (linha: LinhaPagamento) => {
-    const n = parseNumero(pesosTexto[linha.paymentId] ?? "");
-    const toneladas = n != null && n > 0 ? n : null;
-    if ((pesosSalvos.current[linha.paymentId] ?? null) === toneladas) {
-      // campo vazio/inválido sem peso manual: volta a mostrar o peso do histórico
-      if (toneladas == null && pesosTexto[linha.paymentId] !== undefined) {
-        setPesosTexto((prev) => {
-          const next = { ...prev };
-          delete next[linha.paymentId];
-          return next;
-        });
-      }
-      return;
-    }
-    const mesSalvo = mes;
-    setSalvandoPeso((prev) => ({ ...prev, [linha.paymentId]: true }));
-    const erro = await savePaymentWeight({
-      paymentId: linha.paymentId,
-      clientId: linha.clientId,
-      month: `${mes}-01`,
-      toneladas,
-    });
-    setSalvandoPeso((prev) => {
-      const next = { ...prev };
-      delete next[linha.paymentId];
-      return next;
-    });
-    if (erro) {
-      toast.error("Não foi possível salvar o peso do mês", { description: erro });
-      if (mesAtual.current === mesSalvo) {
-        const anterior = pesosSalvos.current[linha.paymentId];
-        setPesos((prev) => {
-          const next = { ...prev };
-          if (anterior != null) next[linha.paymentId] = anterior;
-          else delete next[linha.paymentId];
-          return next;
-        });
-        setPesosTexto((prev) => {
-          const next = { ...prev };
-          if (anterior != null) {
-            next[linha.paymentId] = anterior.toLocaleString("pt-BR", {
-              maximumFractionDigits: 2,
-            });
-          } else {
-            delete next[linha.paymentId];
-          }
-          return next;
-        });
-      }
-      return;
-    }
-    pesosSalvos.current[linha.paymentId] = toneladas ?? 0;
-    if (toneladas == null) delete pesosSalvos.current[linha.paymentId];
-    if (mesAtual.current === mesSalvo) {
-      setPesosTexto((prev) => {
-        const next = { ...prev };
-        if (toneladas != null) {
-          next[linha.paymentId] = toneladas.toLocaleString("pt-BR", {
-            maximumFractionDigits: 2,
-          });
-        } else {
-          delete next[linha.paymentId];
-        }
-        return next;
-      });
-    }
   };
 
   const mesIso = `${mes}-01`;
@@ -929,8 +826,8 @@ export default function PagamentosMensais() {
               <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
               <span>
                 {dados.semPeso.length} condiç{dados.semPeso.length === 1 ? "ão" : "ões"} por
-                tonelada estão fora do total: preencha o peso do mês na coluna “Peso (t)” da planilha
-                abaixo para calcular o valor na hora.
+                tonelada estão fora do total: o peso do mês não consta no histórico (planilha
+                PESO) para este mês.
               </span>
             </div>
           )}
@@ -1019,42 +916,10 @@ export default function PagamentosMensais() {
                         {formatM3(l.volumeM3)} m³
                       </TableCell>
                       <TableCell className="whitespace-nowrap px-2 py-1 text-right">
-                        {l.base === "tonelada" ? (
-                          <div className="flex items-center justify-end gap-1">
-                            <Input
-                              value={
-                                pesosTexto[l.paymentId] ??
-                                (l.toneladas > 0 ? numero(l.toneladas) : "")
-                              }
-                              onChange={(e) => atualizarPeso(l, e.target.value)}
-                              onBlur={() => void salvarPeso(l)}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter") (e.target as HTMLInputElement).blur();
-                              }}
-                              inputMode="decimal"
-                              placeholder="0"
-                              disabled={!podeEditarPeso}
-                              title={
-                                !podeEditarPeso
-                                  ? "Somente o coordenador pode informar o peso do mês"
-                                  : pesosTexto[l.paymentId] == null && l.toneladas > 0
-                                    ? "Peso lançado no histórico do mês — edite para ajustar"
-                                    : "Informe o peso do mês em toneladas"
-                              }
-                              aria-label={`Peso do mês de ${l.cliente}, em toneladas`}
-                              className={`h-6 w-16 rounded-sm border-border/80 bg-background px-1 text-right text-[11px] tabular-nums ${
-                                l.faltaPeso ? "border-amber-400 bg-amber-50 dark:bg-amber-950/40" : ""
-                              }`}
-                            />
-                            <span className="text-[10px] text-muted-foreground">t</span>
-                            {salvandoPeso[l.paymentId] && (
-                              <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
-                            )}
-                          </div>
-                        ) : l.toneladas > 0 ? (
+                        {l.toneladas > 0 ? (
                           <span
                             className="text-[11px] tabular-nums"
-                            title="Peso lançado no histórico do mês"
+                            title="Peso lançado no histórico do mês — não editável"
                           >
                             {numero(l.toneladas)} t
                           </span>
@@ -1249,8 +1114,9 @@ export default function PagamentosMensais() {
               Por tonelada, sem peso do mês
             </CardTitle>
             <CardDescription>
-              Condições por tonelada que ainda não têm o peso de {mesLabel(mesIso)} informado.
-              Preencha o peso na coluna “Peso (t)” da lista para o total ser calculado na hora.
+              Condições por tonelada sem peso lançado no histórico para {mesLabel(mesIso)}. O peso
+              vem da planilha PESO e não pode ser informado manualmente; sem ele, o valor fica fora
+              do total.
             </CardDescription>
           </CardHeader>
           <CardContent>
