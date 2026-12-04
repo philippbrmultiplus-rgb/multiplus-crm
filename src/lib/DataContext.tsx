@@ -29,6 +29,8 @@ import type {
   RoutePlanResult,
   RouteVisit,
   Settings,
+  Atividade,
+  AtividadeStatus,
   Tier,
   Visit,
   VisitStatus,
@@ -273,6 +275,28 @@ function paymentFromRow(r: Record<string, any>): ClientPayment {
     modalidade: r.modalidade ?? null,
     base: (r.base_calculo as ClientPayment["base"]) ?? null,
     valorUnitario: r.valor_unitario != null ? Number(r.valor_unitario) : null,
+  };
+}
+
+function atividadeFromRow(r: Record<string, any>): Atividade {
+  return {
+    id: String(r.id),
+    clientId: r.cliente_id ?? null,
+    clienteNome: String(r.cliente_nome ?? ""),
+    responsavel: String(r.responsavel ?? ""),
+    segmentoComercial: String(r.segmento_comercial ?? ""),
+    cidade: String(r.cidade ?? ""),
+    abertura: String(r.abertura ?? "").slice(0, 10),
+    prazoFinal: String(r.prazo_final ?? "").slice(0, 10),
+    acao: String(r.acao ?? ""),
+    atualizacaoComercial: String(r.atualizacao_comercial ?? ""),
+    atualizacaoEm: r.atualizacao_em ? String(r.atualizacao_em) : null,
+    status: (r.status as AtividadeStatus) ?? "aberta",
+    criadoPor: r.criado_por ?? null,
+    finalizadoEm: r.finalizado_em ? String(r.finalizado_em) : null,
+    aprovadoPor: r.aprovado_por ?? null,
+    createdAt: String(r.created_at ?? ""),
+    updatedAt: String(r.updated_at ?? ""),
   };
 }
 
@@ -890,6 +914,20 @@ interface DataContextValue {
   carregarPesosDoMes: (
     mes: string,
   ) => Promise<Array<{ paymentId: string; clientId: string; toneladas: number }>>;
+  /** atividades comerciais (gestão de atividades) */
+  carregarAtividades: () => Promise<Atividade[]>;
+  criarAtividade: (dados: Omit<Atividade, "id" | "createdAt" | "updatedAt">) => Promise<string | null>;
+  atualizarAtividade: (
+    id: string,
+    patch: Partial<Omit<Atividade, "id" | "createdAt" | "updatedAt">>,
+  ) => Promise<string | null>;
+  /** atualização comercial escrita pelo vendedor (reinicia a contagem de dias) */
+  atualizarComercial: (id: string, texto: string) => Promise<string | null>;
+  /** vendedor marca a atividade como realizada (vai para aprovação do gestor) */
+  marcarAtividadeRealizada: (id: string) => Promise<string | null>;
+  /** gestor/coordenador aprova e finaliza a atividade */
+  aprovarAtividade: (id: string) => Promise<string | null>;
+  excluirAtividade: (id: string) => Promise<string | null>;
   /** relê a planilha de coletas publicada no app (volumes, cadência e histórico) */
   recarregarPlanilha: () => Promise<void>;
   /** envia uma planilha de atualização semanal e reaplica os números */
@@ -2298,6 +2336,103 @@ export function DataProvider({ children }: { children: ReactNode }) {
         toneladas: Number(row.toneladas ?? 0),
       };
     });
+  }, []);
+
+  /* ---------- gestão de atividades comerciais ---------- */
+  const carregarAtividades = useCallback(async () => {
+    const { data, error } = await supabase
+      .from("atividades")
+      .select("*")
+      .order("created_at", { ascending: false });
+    if (error) {
+      console.warn("atividades:", error.message);
+      return [];
+    }
+    return (data ?? []).map((r) => atividadeFromRow(r as unknown as Record<string, any>));
+  }, []);
+
+  const criarAtividade = useCallback(
+    async (dados: Omit<Atividade, "id" | "createdAt" | "updatedAt">) => {
+      if (!uidRef.current) return "Faça login para lançar a atividade.";
+      const { error } = await supabase.from("atividades").insert({
+        cliente_id: dados.clientId,
+        cliente_nome: dados.clienteNome,
+        responsavel: dados.responsavel,
+        segmento_comercial: dados.segmentoComercial,
+        cidade: dados.cidade,
+        abertura: dados.abertura,
+        prazo_final: dados.prazoFinal,
+        acao: dados.acao,
+        atualizacao_comercial: dados.atualizacaoComercial,
+        status: dados.status,
+        criado_por: uidRef.current,
+      });
+      return error ? error.message : null;
+    },
+    [],
+  );
+
+  const atualizarAtividade = useCallback(
+    async (id: string, patch: Partial<Omit<Atividade, "id" | "createdAt" | "updatedAt">>) => {
+      const linha: Record<string, unknown> = { updated_at: new Date().toISOString() };
+      if (patch.clientId !== undefined) linha.cliente_id = patch.clientId;
+      if (patch.clienteNome !== undefined) linha.cliente_nome = patch.clienteNome;
+      if (patch.responsavel !== undefined) linha.responsavel = patch.responsavel;
+      if (patch.segmentoComercial !== undefined) linha.segmento_comercial = patch.segmentoComercial;
+      if (patch.cidade !== undefined) linha.cidade = patch.cidade;
+      if (patch.abertura !== undefined) linha.abertura = patch.abertura;
+      if (patch.prazoFinal !== undefined) linha.prazo_final = patch.prazoFinal;
+      if (patch.acao !== undefined) linha.acao = patch.acao;
+      if (patch.atualizacaoComercial !== undefined)
+        linha.atualizacao_comercial = patch.atualizacaoComercial;
+      if (patch.status !== undefined) linha.status = patch.status;
+      const { error } = await supabase.from("atividades").update(linha).eq("id", id);
+      return error ? error.message : null;
+    },
+    [],
+  );
+
+  const atualizarComercial = useCallback(async (id: string, texto: string) => {
+    if (!uidRef.current) return "Faça login para atualizar a atividade.";
+    const agora = new Date().toISOString();
+    const { error } = await supabase
+      .from("atividades")
+      .update({
+        atualizacao_comercial: texto,
+        atualizacao_em: agora,
+        updated_at: agora,
+      })
+      .eq("id", id);
+    return error ? error.message : null;
+  }, []);
+
+  const marcarAtividadeRealizada = useCallback(async (id: string) => {
+    if (!uidRef.current) return "Faça login para concluir a atividade.";
+    const { error } = await supabase
+      .from("atividades")
+      .update({ status: "aguardando_aprovacao", updated_at: new Date().toISOString() })
+      .eq("id", id);
+    return error ? error.message : null;
+  }, []);
+
+  const aprovarAtividade = useCallback(async (id: string) => {
+    if (!uidRef.current) return "Faça login para aprovar a atividade.";
+    const agora = new Date().toISOString();
+    const { error } = await supabase
+      .from("atividades")
+      .update({
+        status: "finalizada",
+        finalizado_em: agora,
+        aprovado_por: uidRef.current,
+        updated_at: agora,
+      })
+      .eq("id", id);
+    return error ? error.message : null;
+  }, []);
+
+  const excluirAtividade = useCallback(async (id: string) => {
+    const { error } = await supabase.from("atividades").delete().eq("id", id);
+    return error ? error.message : null;
   }, []);
 
   /** cria um cliente novo (ex.: prospecção) no estado e na nuvem quando for coordenador */
@@ -4160,6 +4295,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
     savePaymentWeight,
     carregarQuantidadesDoMes,
     carregarPesosDoMes,
+    carregarAtividades,
+    criarAtividade,
+    atualizarAtividade,
+    atualizarComercial,
+    marcarAtividadeRealizada,
+    aprovarAtividade,
+    excluirAtividade,
     recarregarPlanilha,
     enviarAtualizacaoPlanilha,
     podeAtualizarPlanilha:

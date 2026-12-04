@@ -5,6 +5,7 @@ import {
   BarChart3,
   CalendarDays,
   CalendarRange,
+  ClipboardCheck,
   ClipboardList,
   Database,
   LayoutDashboard,
@@ -92,6 +93,12 @@ const NAV_ITEMS: NavItem[] = [
     label: "Apresentação mensal",
     icon: Presentation,
     roles: ["coordenador", "gerente", "vendedor"],
+  },
+  {
+    to: "/atividades",
+    label: "Gestão de atividades",
+    icon: ClipboardCheck,
+    roles: ["coordenador", "vendedor", "gerente"],
   },
   {
     to: "/pagamentos",

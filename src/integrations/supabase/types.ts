@@ -3441,6 +3441,66 @@ export type Database = {
         }
         Relationships: []
       }
+      atividades: {
+        Row: {
+          abertura: string
+          acao: string
+          aprovado_por: string | null
+          atualizacao_comercial: string
+          atualizacao_em: string | null
+          cidade: string
+          cliente_id: string | null
+          cliente_nome: string
+          created_at: string
+          criado_por: string | null
+          finalizado_em: string | null
+          id: string
+          prazo_final: string
+          responsavel: string
+          segmento_comercial: string
+          status: string
+          updated_at: string
+        }
+        Insert: {
+          abertura?: string
+          acao?: string
+          aprovado_por?: string | null
+          atualizacao_comercial?: string
+          atualizacao_em?: string | null
+          cidade?: string
+          cliente_id?: string | null
+          cliente_nome?: string
+          created_at?: string
+          criado_por?: string | null
+          finalizado_em?: string | null
+          id?: string
+          prazo_final: string
+          responsavel?: string
+          segmento_comercial?: string
+          status?: string
+          updated_at?: string
+        }
+        Update: {
+          abertura?: string
+          acao?: string
+          aprovado_por?: string | null
+          atualizacao_comercial?: string
+          atualizacao_em?: string | null
+          cidade?: string
+          cliente_id?: string | null
+          cliente_nome?: string
+          created_at?: string
+          criado_por?: string | null
+          finalizado_em?: string | null
+          id?: string
+          prazo_final?: string
+          responsavel?: string
+          segmento_comercial?: string
+          status?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
       client_alerts: {
         Row: {
           client_id: string
@@ -4440,6 +4500,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: boolean
       }
+      pode_gerir_atividades: {
+        Args: Record<PropertyKey, never>
+        Returns: boolean
+      }
     }
     Enums: {
       [_ in never]: never
@@ -4451,39 +4515,6 @@ export type Database = {
   realtime: {
     Tables: {
       messages: {
-        Row: {
-          event: string | null
-          extension: string
-          id: string
-          inserted_at: string
-          payload: Json | null
-          private: boolean | null
-          topic: string
-          updated_at: string
-        }
-        Insert: {
-          event?: string | null
-          extension: string
-          id?: string
-          inserted_at?: string
-          payload?: Json | null
-          private?: boolean | null
-          topic: string
-          updated_at?: string
-        }
-        Update: {
-          event?: string | null
-          extension?: string
-          id?: string
-          inserted_at?: string
-          payload?: Json | null
-          private?: boolean | null
-          topic?: string
-          updated_at?: string
-        }
-        Relationships: []
-      }
-      messages_2026_11_29: {
         Row: {
           event: string | null
           extension: string
@@ -4682,6 +4713,72 @@ export type Database = {
         Relationships: []
       }
       messages_2026_12_05: {
+        Row: {
+          event: string | null
+          extension: string
+          id: string
+          inserted_at: string
+          payload: Json | null
+          private: boolean | null
+          topic: string
+          updated_at: string
+        }
+        Insert: {
+          event?: string | null
+          extension: string
+          id?: string
+          inserted_at?: string
+          payload?: Json | null
+          private?: boolean | null
+          topic: string
+          updated_at?: string
+        }
+        Update: {
+          event?: string | null
+          extension?: string
+          id?: string
+          inserted_at?: string
+          payload?: Json | null
+          private?: boolean | null
+          topic?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      messages_2026_12_06: {
+        Row: {
+          event: string | null
+          extension: string
+          id: string
+          inserted_at: string
+          payload: Json | null
+          private: boolean | null
+          topic: string
+          updated_at: string
+        }
+        Insert: {
+          event?: string | null
+          extension: string
+          id?: string
+          inserted_at?: string
+          payload?: Json | null
+          private?: boolean | null
+          topic: string
+          updated_at?: string
+        }
+        Update: {
+          event?: string | null
+          extension?: string
+          id?: string
+          inserted_at?: string
+          payload?: Json | null
+          private?: boolean | null
+          topic?: string
+          updated_at?: string
+        }
+        Relationships: []
+      }
+      messages_2026_12_07: {
         Row: {
           event: string | null
           extension: string

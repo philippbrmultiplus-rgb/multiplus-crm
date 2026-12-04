@@ -276,6 +276,42 @@ export interface ClientPayment {
   valorUnitario?: number | null;
 }
 
+/** situação da atividade comercial (fluxo de aprovação) */
+export type AtividadeStatus = "aberta" | "aguardando_aprovacao" | "finalizada";
+
+/**
+ * Atividade comercial de um cliente: o gestor lança os dados, o vendedor registra a
+ * atualização comercial e marca como realizado; o gestor aprova a finalização.
+ */
+export interface Atividade {
+  id: string;
+  /** cliente do cadastro (quando escolhido na lista) */
+  clientId: string | null;
+  /** nome do cliente como aparece na atividade */
+  clienteNome: string;
+  /** responsável pelo acompanhamento */
+  responsavel: string;
+  segmentoComercial: string;
+  cidade: string;
+  /** yyyy-mm-dd */
+  abertura: string;
+  /** yyyy-mm-dd */
+  prazoFinal: string;
+  /** ação combinada (preenchida pelo gestor/vendedor) */
+  acao: string;
+  /** última atualização escrita pelo comercial */
+  atualizacaoComercial: string;
+  /** data/hora da última atualização comercial (ISO) */
+  atualizacaoEm: string | null;
+  status: AtividadeStatus;
+  criadoPor: string | null;
+  /** data/hora da aprovação final (ISO) */
+  finalizadoEm: string | null;
+  aprovadoPor: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
 /** cadência de troca de um cliente: média de dias entre coletas (planilha de cadência) */
 export interface ClientCadence {
   clientId: string | null;
