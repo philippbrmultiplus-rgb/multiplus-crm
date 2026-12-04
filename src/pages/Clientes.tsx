@@ -111,7 +111,7 @@ import {
   PopoverContent,
   PopoverTrigger,
 } from "@/components/ui/popover";
-import type { BaseCalculo, Client, ClientNote, Visit } from "@/lib/types";
+import type { BaseCalculo, Client, ClientNote, CondicaoPagamento, Visit } from "@/lib/types";
 
 const PROSPECTA = "__prospecao__";
 /** rótulo usado quando o cliente não tem segmento comercial */
@@ -1207,6 +1207,14 @@ function EditClientDialog({
     valorUnitario: string;
     /** peso (t) informado para o mês, quando o pagamento é por tonelada */
     peso: string;
+    /** quem paga: nós pagamos o cliente ou o cliente nos paga */
+    direcao: "pagar" | "receber";
+    /** condição combinada */
+    condicao: CondicaoPagamento | "";
+    /** quantidade antecipada (condição antecipação) */
+    quantidadeAntecipada: string;
+    /** data de emissão do boleto (quando o cliente nos paga) */
+    boletoEmissao: string;
   };
   const [pagamentos, setPagamentos] = useState<PagamentoDraft[]>(() =>
     client
@@ -1222,6 +1230,11 @@ function EditClientDialog({
             base: p.base ?? "",
             valorUnitario: p.valorUnitario != null ? String(p.valorUnitario).replace(".", ",") : "",
             peso: "",
+            direcao: p.direcao === "receber" ? "receber" : "pagar",
+            condicao: p.condicao ?? "",
+            quantidadeAntecipada:
+              p.quantidadeAntecipada != null ? String(p.quantidadeAntecipada).replace(".", ",") : "",
+            boletoEmissao: p.boletoEmissao ?? "",
           }))
       : [],
   );
@@ -1320,6 +1333,10 @@ function EditClientDialog({
         base: "",
         valorUnitario: "",
         peso: "",
+        direcao: "pagar",
+        condicao: "",
+        quantidadeAntecipada: "",
+        boletoEmissao: "",
       },
     ]);
 
@@ -1340,9 +1357,13 @@ function EditClientDialog({
         !p.modalidade.trim() &&
         !p.maquina.trim() &&
         !p.base &&
-        !p.valorUnitario.trim();
+        !p.valorUnitario.trim() &&
+        !p.condicao &&
+        !p.quantidadeAntecipada.trim() &&
+        !p.boletoEmissao;
       if (!antes && vazio) continue;
       const valorUnitarioNum = parseValorUnitario(p.valorUnitario);
+      const quantidadeAntecipadaNum = parseValorUnitario(p.quantidadeAntecipada);
       const mudou =
         !antes ||
         (antes.valor ?? "") !== p.valor ||
@@ -1350,7 +1371,12 @@ function EditClientDialog({
         (antes.modalidade ?? "") !== p.modalidade ||
         (antes.maquina ?? "") !== p.maquina ||
         (antes.base ?? null) !== (p.base || null) ||
-        (antes.valorUnitario ?? null) !== valorUnitarioNum;
+        (antes.valorUnitario ?? null) !== valorUnitarioNum ||
+        (antes.direcao ?? "pagar") !== p.direcao ||
+        (antes.condicao ?? null) !== (p.condicao || null) ||
+        (antes.quantidadeAntecipada ?? null) !==
+          (p.condicao === "antecipacao" ? quantidadeAntecipadaNum : null) ||
+        (antes.boletoEmissao ?? null) !== (p.direcao === "receber" ? p.boletoEmissao || null : null);
       if (!mudou) continue;
       await saveClientPayment({
         id: p.id,
@@ -1362,6 +1388,11 @@ function EditClientDialog({
         maquina: p.maquina || null,
         base: p.base || null,
         valorUnitario: valorUnitarioNum,
+        direcao: p.direcao,
+        condicao: p.condicao || null,
+        quantidadeAntecipada:
+          p.condicao === "antecipacao" ? quantidadeAntecipadaNum : null,
+        boletoEmissao: p.direcao === "receber" ? p.boletoEmissao || null : null,
       });
     }
     // peso do mês informado nas condições por tonelada (depois de gravar a condição)
@@ -1599,7 +1630,70 @@ function EditClientDialog({
               </div>
               <div className="grid gap-2 sm:grid-cols-2">
                 <div className="space-y-1.5">
-                  <Label className="text-xs">Valor a pagar</Label>
+                  <Label className="text-xs">Como funciona o pagamento</Label>
+                  <Select
+                    value={p.direcao}
+                    onValueChange={(v) =>
+                      atualizarPagamento(p.id, { direcao: v as "pagar" | "receber" })
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="pagar">Nós pagamos o cliente</SelectItem>
+                      <SelectItem value="receber">O cliente nos paga</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                <div className="space-y-1.5">
+                  <Label className="text-xs">Condição de pagamento</Label>
+                  <Select
+                    value={p.condicao || "__nenhuma__"}
+                    onValueChange={(v) =>
+                      atualizarPagamento(p.id, {
+                        condicao: (v === "__nenhuma__" ? "" : v) as CondicaoPagamento,
+                      })
+                    }
+                  >
+                    <SelectTrigger>
+                      <SelectValue placeholder="Não informada" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="__nenhuma__">Não informada</SelectItem>
+                      <SelectItem value="fechamento_mensal">Fechamento mensal</SelectItem>
+                      <SelectItem value="trocou_pagou">Trocou / pagou</SelectItem>
+                      <SelectItem value="antecipacao">Antecipação</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+                {p.condicao === "antecipacao" && (
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Quantidade antecipada</Label>
+                    <Input
+                      inputMode="decimal"
+                      value={p.quantidadeAntecipada}
+                      onChange={(e) =>
+                        atualizarPagamento(p.id, { quantidadeAntecipada: e.target.value })
+                      }
+                      placeholder="Ex.: 3 cargas"
+                    />
+                  </div>
+                )}
+                {p.direcao === "receber" && (
+                  <div className="space-y-1.5">
+                    <Label className="text-xs">Data de emissão do boleto</Label>
+                    <Input
+                      type="date"
+                      value={p.boletoEmissao}
+                      onChange={(e) =>
+                        atualizarPagamento(p.id, { boletoEmissao: e.target.value })
+                      }
+                    />
+                  </div>
+                )}
+                <div className="space-y-1.5 sm:col-span-2">
+                  <Label className="text-xs">Valor combinado (descrição)</Label>
                   <Input
                     value={p.valor}
                     onChange={(e) => atualizarPagamento(p.id, { valor: e.target.value })}
@@ -1651,7 +1745,11 @@ function EditClientDialog({
                 </div>
                 <div className="space-y-1.5">
                   <Label className="text-xs">
-                    {p.base ? `Valor ${BASE_CALCULO_UNIDADE[p.base]}` : "Valor por unidade"}
+                    {p.base
+                      ? `${p.direcao === "receber" ? "Valor a receber" : "Valor a pagar"} ${BASE_CALCULO_UNIDADE[p.base]}`
+                      : p.direcao === "receber"
+                        ? "Valor a receber por unidade"
+                        : "Valor a pagar por unidade"}
                   </Label>
                   <Input
                     inputMode="decimal"

@@ -280,6 +280,11 @@ function paymentFromRow(r: Record<string, any>): ClientPayment {
     modalidade: r.modalidade ?? null,
     base: (r.base_calculo as ClientPayment["base"]) ?? null,
     valorUnitario: r.valor_unitario != null ? Number(r.valor_unitario) : null,
+    direcao: (r.direcao as ClientPayment["direcao"]) ?? "pagar",
+    condicao: (r.condicao as ClientPayment["condicao"]) ?? null,
+    quantidadeAntecipada:
+      r.quantidade_antecipada != null ? Number(r.quantidade_antecipada) : null,
+    boletoEmissao: r.boleto_emissao ? String(r.boleto_emissao).slice(0, 10) : null,
   };
 }
 
@@ -916,6 +921,17 @@ interface DataContextValue {
   /** quantidades coletadas de cada cliente em um mês (m³, toneladas e cargas) */
   carregarQuantidadesDoMes: (mes: string) => Promise<
     Array<{ clientId: string; volumeM3: number; toneladas: number; cargas: number }>
+  >;
+  /** cada carga (coleta) do mês, por cliente e por dia — detalhamento do pagamento */
+  carregarColetasDetalheDoMes: (mes: string) => Promise<
+    Array<{
+      clientId: string;
+      date: string;
+      volumeM3: number;
+      toneladas: number;
+      cargas: number;
+      note: string;
+    }>
   >;
   /** peso informado nas condições de pagamento em um mês */
   carregarPesosDoMes: (
@@ -2383,6 +2399,36 @@ export function DataProvider({ children }: { children: ReactNode }) {
       volumeM3: Math.round(q.volumeM3 * 100) / 100,
       toneladas: Math.round(q.toneladas * 100) / 100,
     }));
+  }, []);
+
+  /** cada coleta do mês (dia, m³ e nº de cargas), para detalhar antecipação e trocou/pagou */
+  const carregarColetasDetalheDoMes = useCallback(async (mes: string) => {
+    const inicio = `${mes.slice(0, 7)}-01`;
+    const base = new Date(`${inicio}T00:00:00Z`);
+    const seguinte = new Date(Date.UTC(base.getUTCFullYear(), base.getUTCMonth() + 1, 1))
+      .toISOString()
+      .slice(0, 10);
+    const { data, error } = await supabase
+      .from("coletas")
+      .select("client_id, collect_date, volume_m3, toneladas, trocas, note")
+      .gte("collect_date", inicio)
+      .lt("collect_date", seguinte)
+      .order("collect_date", { ascending: true });
+    if (error) {
+      console.warn("detalhe das coletas do mês:", error.message);
+      return [];
+    }
+    return (data ?? []).map((r) => {
+      const row = r as Record<string, unknown>;
+      return {
+        clientId: String(row.client_id ?? ""),
+        date: String(row.collect_date ?? "").slice(0, 10),
+        volumeM3: Number(row.volume_m3 ?? 0) || 0,
+        toneladas: Number(row.toneladas ?? 0) || 0,
+        cargas: Math.max(1, Number(row.trocas ?? 1) || 1),
+        note: String(row.note ?? ""),
+      };
+    });
   }, []);
 
   /** pesos informados nas condições de pagamento do mês */
@@ -3895,6 +3941,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
         modalidade: payment.modalidade,
         base_calculo: payment.base ?? null,
         valor_unitario: payment.valorUnitario ?? null,
+        direcao: payment.direcao ?? "pagar",
+        condicao: payment.condicao ?? null,
+        quantidade_antecipada: payment.quantidadeAntecipada ?? null,
+        boleto_emissao: payment.boletoEmissao ?? null,
       });
       if (error) {
         console.error("salvar pagamento:", error.message);
@@ -4252,6 +4302,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
           modalidade: p.modalidade,
           base_calculo: p.base ?? null,
           valor_unitario: p.valorUnitario ?? null,
+          direcao: p.direcao ?? "pagar",
+          condicao: p.condicao ?? null,
+          quantidade_antecipada: p.quantidadeAntecipada ?? null,
+          boleto_emissao: p.boletoEmissao ?? null,
         })),
       );
       void supabase.from("settings").upsert(settingsToRow(next.settings));
@@ -4372,6 +4426,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     loadPaymentWeights,
     savePaymentWeight,
     carregarQuantidadesDoMes,
+    carregarColetasDetalheDoMes,
     carregarPesosDoMes,
     carregarAtividades,
     criarAtividade,

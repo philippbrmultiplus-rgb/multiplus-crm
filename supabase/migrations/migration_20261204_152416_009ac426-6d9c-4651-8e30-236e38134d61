@@ -1,0 +1,4 @@
+update public.client_payments
+set direcao = 'receber'
+where direcao is distinct from 'receber'
+  and (modalidade ilike '%a receber%' or modalidade ilike '%à receber%' or modalidade ilike '%receber do cliente%');

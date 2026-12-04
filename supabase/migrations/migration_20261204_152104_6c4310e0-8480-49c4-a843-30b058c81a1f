@@ -1,0 +1,23 @@
+alter table public.client_payments add column if not exists direcao text;
+alter table public.client_payments add column if not exists condicao text;
+alter table public.client_payments add column if not exists quantidade_antecipada numeric;
+alter table public.client_payments add column if not exists boleto_emissao date;
+
+alter table public.client_payments drop constraint if exists client_payments_direcao_check;
+alter table public.client_payments
+  add constraint client_payments_direcao_check check (direcao is null or direcao in ('pagar','receber'));
+
+alter table public.client_payments drop constraint if exists client_payments_condicao_check;
+alter table public.client_payments
+  add constraint client_payments_condicao_check
+  check (condicao is null or condicao in ('trocou_pagou','fechamento_mensal','antecipacao'));
+
+update public.client_payments set direcao = 'pagar' where direcao is null;
+
+update public.client_payments set condicao = case
+    when modalidade ilike '%antecipa%' then 'antecipacao'
+    when modalidade ilike '%troca%' or modalidade ilike '%coletou%' or modalidade ilike '%trocou%' then 'trocou_pagou'
+    when modalidade ilike '%fechamento%' then 'fechamento_mensal'
+    else null
+  end
+where condicao is null;

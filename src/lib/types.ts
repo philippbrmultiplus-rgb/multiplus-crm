@@ -274,7 +274,18 @@ export interface ClientPayment {
   base?: BaseCalculo | null;
   /** valor pago por carga / m³ / tonelada, conforme a base */
   valorUnitario?: number | null;
+  /** quem paga: nós pagamos o cliente ou o cliente nos paga */
+  direcao?: "pagar" | "receber" | null;
+  /** condição combinada: trocou/pagou, fechamento mensal ou antecipação */
+  condicao?: CondicaoPagamento | null;
+  /** quantidade de cargas/m³ antecipada (quando a condição é antecipação) */
+  quantidadeAntecipada?: number | null;
+  /** data de emissão do boleto (quando o cliente é quem nos paga) */
+  boletoEmissao?: string | null;
 }
+
+/** condição de pagamento combinada com o cliente */
+export type CondicaoPagamento = "trocou_pagou" | "fechamento_mensal" | "antecipacao";
 
 /** segmento logístico de um cliente a partir de uma data (histórico de trocas) */
 export interface SegmentoHistorico {

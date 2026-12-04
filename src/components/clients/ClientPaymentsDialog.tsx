@@ -149,6 +149,22 @@ export function ClientPaymentsDialog({
                     <Badge className="bg-primary/10 text-primary">{p.valor || "—"}</Badge>
                     {p.servico && <Badge variant="outline">{p.servico}</Badge>}
                     {p.base && <Badge variant="secondary">{BASE_CALCULO_LABEL[p.base]}</Badge>}
+                    {p.direcao === "receber" ? (
+                      <Badge className="bg-sky-500/15 text-sky-700 dark:text-sky-400">
+                        Cliente nos paga
+                      </Badge>
+                    ) : (
+                      <Badge variant="outline">Nós pagamos</Badge>
+                    )}
+                    {p.condicao && (
+                      <Badge variant="outline">
+                        {p.condicao === "trocou_pagou"
+                          ? "Trocou / pagou"
+                          : p.condicao === "antecipacao"
+                            ? `Antecipação${p.quantidadeAntecipada ? ` de ${p.quantidadeAntecipada}` : ""}`
+                            : "Fechamento mensal"}
+                      </Badge>
+                    )}
                   </div>
                   <div className="grid gap-2 sm:grid-cols-2">
                     <div>
@@ -159,6 +175,14 @@ export function ClientPaymentsDialog({
                       <span className="block text-[11px] text-muted-foreground">A pagar máquina</span>
                       <span>{p.maquina && p.maquina !== "_" ? p.maquina : "—"}</span>
                     </div>
+                    {p.direcao === "receber" && (
+                      <div className="sm:col-span-2">
+                        <span className="block text-[11px] text-muted-foreground">
+                          Boleto emitido em
+                        </span>
+                        <span>{p.boletoEmissao || "não informado"}</span>
+                      </div>
+                    )}
                   </div>
                   {p.base && (
                     <div className="rounded-md bg-secondary/50 px-2 py-1.5 text-xs text-muted-foreground">

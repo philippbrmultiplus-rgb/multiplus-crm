@@ -13,7 +13,7 @@ import {
 } from "@/components/ui/table";
 import { useData } from "@/lib/DataContext";
 import { baixarArquivo } from "@/lib/contrato";
-import { formatM3, mesLabel } from "@/lib/geo";
+import { formatDateBR, formatM3, mesLabel } from "@/lib/geo";
 import {
   BASE_CALCULO_LABEL,
   formatarQuantidade,
@@ -23,7 +23,7 @@ import {
   valorAPagarDoMes,
   type QuantidadeMes,
 } from "@/lib/pagamento";
-import type { BaseCalculo, Client } from "@/lib/types";
+import type { BaseCalculo, Client, CondicaoPagamento } from "@/lib/types";
 
 /** mês anterior ao atual (mês fechado para pagamento) */
 function mesFechado(): string {
@@ -54,6 +54,33 @@ interface Linha {
   modalidade: string | null;
   maquina: string | null;
   pesoInformado: boolean;
+  direcao: "pagar" | "receber";
+  condicao: CondicaoPagamento | null;
+  boletoEmissao: string | null;
+  quantidadeAntecipada: number | null;
+}
+
+/** detalhamento de uma carga (coleta) do mês */
+interface DetalheCarga {
+  dia: string;
+  volumeM3: number;
+  toneladas: number;
+  cargas: number;
+  valor: number | null;
+}
+
+/** detalhamento de antecipação / trocou-pagou */
+interface DetalheCliente {
+  paymentId: string;
+  cliente: string;
+  condicao: CondicaoPagamento;
+  base: BaseCalculo;
+  valorUnitario: number;
+  quantidadeAntecipada: number | null;
+  totalCargas: number;
+  totalM3: number;
+  totalValor: number;
+  cargas: DetalheCarga[];
 }
 
 interface Grupo {
@@ -67,11 +94,24 @@ interface Grupo {
 
 const UNIDADE: Record<BaseCalculo, string> = { carga: "cargas", m3: "m³", tonelada: "t" };
 
+const CONDICAO_LABEL: Record<string, string> = {
+  fechamento_mensal: "Fechamento mensal",
+  trocou_pagou: "Trocou / pagou",
+  antecipacao: "Antecipação",
+};
+
 export default function PagamentosMensais() {
-  const { state, carregarQuantidadesDoMes, carregarPesosDoMes } = useData();
+  const { state, carregarColetasDetalheDoMes, carregarPesosDoMes } = useData();
   const [mes, setMes] = useState(mesFechado);
-  const [quantidades, setQuantidades] = useState<
-    Array<{ clientId: string; volumeM3: number; toneladas: number; cargas: number }>
+  const [coletas, setColetas] = useState<
+    Array<{
+      clientId: string;
+      date: string;
+      volumeM3: number;
+      toneladas: number;
+      cargas: number;
+      note: string;
+    }>
   >([]);
   const [pesos, setPesos] = useState<Record<string, number>>({});
   const [carregando, setCarregando] = useState(true);
@@ -79,10 +119,10 @@ export default function PagamentosMensais() {
   useEffect(() => {
     let ativo = true;
     setCarregando(true);
-    void Promise.all([carregarQuantidadesDoMes(mes), carregarPesosDoMes(mes)]).then(
-      ([quants, listaPesos]) => {
+    void Promise.all([carregarColetasDetalheDoMes(mes), carregarPesosDoMes(mes)]).then(
+      ([linhasColetas, listaPesos]) => {
         if (!ativo) return;
-        setQuantidades(quants);
+        setColetas(linhasColetas);
         const mapa: Record<string, number> = {};
         for (const p of listaPesos) mapa[p.paymentId] = p.toneladas;
         setPesos(mapa);
@@ -92,7 +132,7 @@ export default function PagamentosMensais() {
     return () => {
       ativo = false;
     };
-  }, [mes, carregarQuantidadesDoMes, carregarPesosDoMes]);
+  }, [mes, carregarColetasDetalheDoMes, carregarPesosDoMes]);
 
   const clientes = useMemo(() => {
     const mapa = new Map<string, Client>();
@@ -102,15 +142,26 @@ export default function PagamentosMensais() {
 
   const quantidadesPorCliente = useMemo(() => {
     const mapa = new Map<string, QuantidadeMes>();
-    for (const q of quantidades) {
-      mapa.set(q.clientId, {
-        volumeM3: q.volumeM3,
-        toneladas: q.toneladas,
-        cargas: q.cargas,
-      });
+    for (const c of coletas) {
+      const atual = mapa.get(c.clientId) ?? { volumeM3: 0, toneladas: 0, cargas: 0 };
+      atual.volumeM3 += c.volumeM3;
+      atual.toneladas += c.toneladas;
+      atual.cargas += c.cargas;
+      mapa.set(c.clientId, atual);
     }
     return mapa;
-  }, [quantidades]);
+  }, [coletas]);
+
+  /** cada coleta do mês por cliente, para detalhar antecipação e trocou/pagou */
+  const cargasPorCliente = useMemo(() => {
+    const mapa = new Map<string, typeof coletas>();
+    for (const c of coletas) {
+      const lista = mapa.get(c.clientId) ?? [];
+      lista.push(c);
+      mapa.set(c.clientId, lista);
+    }
+    return mapa;
+  }, [coletas]);
 
   /** tudo o que o financeiro precisa ver, separado por situação */
   const dados = useMemo(() => {
@@ -127,6 +178,31 @@ export default function PagamentosMensais() {
       servico: string | null;
     }> = [];
     const comCondicao = new Set<string>();
+    const receber: Linha[] = [];
+    const receberAvulsos: Array<{
+      cliente: string;
+      valor: string;
+      condicao: CondicaoPagamento | null;
+      boletoEmissao: string | null;
+      modalidade: string | null;
+    }> = [];
+    const detalhados: DetalheCliente[] = [];
+
+    /** valor de uma carga (coleta) conforme a base e o valor combinado */
+    const valorDaCarga = (
+      base: BaseCalculo,
+      valorUnitario: number,
+      carga: { volumeM3: number; toneladas: number; cargas: number },
+    ): number | null => {
+      if (!valorUnitario || valorUnitario <= 0) return null;
+      const qtd = quantidadeDaBase(base, {
+        volumeM3: carga.volumeM3,
+        toneladas: carga.toneladas,
+        cargas: carga.cargas,
+      });
+      if (!qtd) return null;
+      return Math.round(qtd * valorUnitario * 100) / 100;
+    };
 
     for (const p of state.payments) {
       if (!p.clientId) continue;
@@ -136,6 +212,17 @@ export default function PagamentosMensais() {
       const coletado = quantidadesPorCliente.get(p.clientId) ?? zerado;
 
       if (!p.base) {
+        // cliente que nos paga com valor fechado/sem base: aparece na lista de recebimento
+        if (p.direcao === "receber") {
+          receberAvulsos.push({
+            cliente: cliente.name,
+            valor: p.valor || "—",
+            condicao: p.condicao ?? null,
+            boletoEmissao: p.boletoEmissao ?? null,
+            modalidade: p.modalidade ?? null,
+          });
+          continue;
+        }
         semBase.push({
           cliente: cliente.name,
           valor: p.valor || "—",
@@ -183,7 +270,7 @@ export default function PagamentosMensais() {
         continue;
       }
 
-      linhas.push({
+      const registro: Linha = {
         paymentId: p.id,
         clientId: p.clientId,
         cliente: cliente.name,
@@ -198,14 +285,48 @@ export default function PagamentosMensais() {
         modalidade: p.modalidade ?? null,
         maquina: p.maquina ?? null,
         pesoInformado: pesoInformado != null,
-      });
+        direcao: p.direcao === "receber" ? "receber" : "pagar",
+        condicao: p.condicao ?? null,
+        boletoEmissao: p.boletoEmissao ?? null,
+        quantidadeAntecipada: p.quantidadeAntecipada ?? null,
+      };
+
+      if (registro.direcao === "receber") {
+        receber.push(registro);
+        continue;
+      }
+
+      linhas.push(registro);
+
+      // antecipação e trocou/pagou: detalha cada carga do mês
+      if (p.condicao === "antecipacao" || p.condicao === "trocou_pagou") {
+        const cargasDoMes = (cargasPorCliente.get(p.clientId) ?? []).map((c) => ({
+          dia: c.date,
+          volumeM3: c.volumeM3,
+          toneladas: c.toneladas,
+          cargas: c.cargas,
+          valor: valorDaCarga(p.base as BaseCalculo, p.valorUnitario ?? 0, c),
+        }));
+        detalhados.push({
+          paymentId: p.id,
+          cliente: cliente.name,
+          condicao: p.condicao,
+          base: p.base,
+          valorUnitario: p.valorUnitario ?? 0,
+          quantidadeAntecipada: p.quantidadeAntecipada ?? null,
+          totalCargas: cargasDoMes.reduce((a, c) => a + c.cargas, 0),
+          totalM3: Math.round(cargasDoMes.reduce((a, c) => a + c.volumeM3, 0) * 100) / 100,
+          totalValor: Math.round(cargasDoMes.reduce((a, c) => a + (c.valor ?? 0), 0) * 100) / 100,
+          cargas: cargasDoMes,
+        });
+      }
     }
 
     // clientes com volume no mês que ainda não têm nenhuma condição de pagamento
-    const semCondicao = quantidades
-      .filter((q) => q.volumeM3 > 0 && !comCondicao.has(q.clientId))
-      .map((q) => ({
-        cliente: clientes.get(q.clientId)?.name ?? q.clientId,
+    const semCondicao = [...quantidadesPorCliente.entries()]
+      .filter(([clientId, q]) => q.volumeM3 > 0 && !comCondicao.has(clientId))
+      .map(([clientId, q]) => ({
+        cliente: clientes.get(clientId)?.name ?? clientId,
         volumeM3: q.volumeM3,
         toneladas: q.toneladas,
       }))
@@ -236,6 +357,10 @@ export default function PagamentosMensais() {
 
     return {
       linhas,
+      receber,
+      receberAvulsos,
+      detalhados,
+      totalReceber: receber.reduce((a, l) => a + l.valor, 0),
       grupos: lista,
       pendentes,
       semMovimento,
@@ -244,7 +369,7 @@ export default function PagamentosMensais() {
       total,
       porBase,
     };
-  }, [state.payments, clientes, quantidadesPorCliente, pesos, quantidades]);
+  }, [state.payments, clientes, quantidadesPorCliente, pesos, cargasPorCliente]);
 
   const baixarCsv = () => {
     const numero = (v: number) => v.toFixed(2).replace(".", ",");
@@ -260,10 +385,13 @@ export default function PagamentosMensais() {
       "Forma de pagamento",
       "Modalidade",
       "A pagar maquina",
+      "Direcao",
+      "Condicao",
+      "Boleto emitido em",
       "Mes",
     ];
     const escapar = (v: string) => `"${String(v ?? "").replace(/"/g, '""')}"`;
-    const corpo = dados.linhas.map((l) =>
+    const corpo = [...dados.linhas, ...dados.receber].map((l) =>
       [
         l.cliente,
         l.cidade,
@@ -276,6 +404,9 @@ export default function PagamentosMensais() {
         l.formaPagamento ?? "",
         l.modalidade ?? "",
         l.maquina ?? "",
+        l.direcao === "receber" ? "Cliente nos paga" : "Nos pagamos",
+        CONDICAO_LABEL[l.condicao ?? ""] ?? "",
+        l.boletoEmissao ? formatDateBR(l.boletoEmissao) : "",
         rotuloMes(`${mes}-01`),
       ]
         .map(escapar)
@@ -290,6 +421,9 @@ export default function PagamentosMensais() {
       "",
       "",
       numero(dados.total),
+      "",
+      "",
+      "",
       "",
       "",
       "",
@@ -338,7 +472,7 @@ export default function PagamentosMensais() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Card className="card-soft">
           <CardHeader className="pb-2">
             <CardDescription className="font-medium">Total a pagar</CardDescription>
@@ -346,6 +480,19 @@ export default function PagamentosMensais() {
             <p className="text-xs text-muted-foreground">
               {dados.grupos.length} cliente{dados.grupos.length === 1 ? "" : "s"} ·{" "}
               {dados.linhas.length} condiç{dados.linhas.length === 1 ? "ão" : "ões"} de pagamento
+            </p>
+          </CardHeader>
+        </Card>
+        <Card className="card-soft">
+          <CardHeader className="pb-2">
+            <CardDescription className="font-medium">A receber do cliente</CardDescription>
+            <CardTitle className="text-2xl text-sky-600 dark:text-sky-400">
+              {formatarReais(dados.totalReceber)}
+            </CardTitle>
+            <p className="text-xs text-muted-foreground">
+              {dados.receber.length + dados.receberAvulsos.length} condiç
+              {dados.receber.length + dados.receberAvulsos.length === 1 ? "ão" : "ões"} em que o
+              cliente nos paga
             </p>
           </CardHeader>
         </Card>
@@ -411,6 +558,16 @@ export default function PagamentosMensais() {
           <p>
             Condições com <b className="text-foreground">valor fechado</b> (sem base de cálculo) não
             entram no total — aparecem na conferência abaixo para você validar com o combinado.
+          </p>
+          <p>
+            <b className="text-foreground">Quem paga:</b> cada condição diz se nós pagamos o cliente
+            ou se o cliente nos paga. O que o cliente paga aparece em uma lista separada, com a data
+            de emissão do boleto.
+          </p>
+          <p>
+            <b className="text-foreground">Antecipação e trocou/pagou:</b> o cliente é detalhado
+            carga a carga (dia, cargas, m³ e valor) e, na antecipação, também a quantidade
+            antecipada combinada.
           </p>
         </CardContent>
       </Card>
@@ -483,6 +640,11 @@ export default function PagamentosMensais() {
                           {l.modalidade && (
                             <span className="block text-muted-foreground">{l.modalidade}</span>
                           )}
+                          {l.condicao && (
+                            <span className="block text-muted-foreground">
+                              {CONDICAO_LABEL[l.condicao]}
+                            </span>
+                          )}
                           {l.maquina && l.maquina !== "_" && (
                             <span className="block text-muted-foreground">máquina: {l.maquina}</span>
                           )}
@@ -516,6 +678,174 @@ export default function PagamentosMensais() {
           )}
         </CardContent>
       </Card>
+
+      {(dados.receber.length > 0 || dados.receberAvulsos.length > 0) && (
+        <Card className="card-soft">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">
+              Clientes que devem nos pagar
+              <Badge variant="secondary" className="ml-2 align-middle">
+                {formatarReais(dados.totalReceber)}
+              </Badge>
+            </CardTitle>
+            <CardDescription>
+              Condições em que o cliente paga a Multiplus — valor calculado pela quantidade do mês e
+              o valor combinado, com a data de emissão do boleto.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Cliente</TableHead>
+                  <TableHead>Base do cálculo</TableHead>
+                  <TableHead className="text-right">Quantidade</TableHead>
+                  <TableHead className="text-right">Valor unitário</TableHead>
+                  <TableHead className="text-right">Valor a receber</TableHead>
+                  <TableHead>Condição</TableHead>
+                  <TableHead>Boleto emitido em</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {dados.receber.map((l) => (
+                  <TableRow key={l.paymentId}>
+                    <TableCell className="text-sm font-medium">{l.cliente}</TableCell>
+                    <TableCell className="text-xs">{BASE_CALCULO_LABEL[l.base]}</TableCell>
+                    <TableCell className="text-right text-xs tabular-nums">
+                      {formatarQuantidade(l.base, {
+                        volumeM3: l.base === "m3" ? l.quantidade : 0,
+                        toneladas: l.base === "tonelada" ? l.quantidade : 0,
+                        cargas: l.base === "carga" ? l.quantidade : 0,
+                      })}
+                    </TableCell>
+                    <TableCell className="text-right text-xs tabular-nums">
+                      {formatarReais(l.valorUnitario)}
+                    </TableCell>
+                    <TableCell className="text-right font-semibold tabular-nums">
+                      {formatarReais(l.valor)}
+                    </TableCell>
+                    <TableCell className="text-xs">
+                      {l.condicao ? CONDICAO_LABEL[l.condicao] : "—"}
+                      {l.maquina && l.maquina !== "_" && (
+                        <span className="block text-muted-foreground">máquina: {l.maquina}</span>
+                      )}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-xs">
+                      {l.boletoEmissao ? formatDateBR(l.boletoEmissao) : "não informado"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+                {dados.receberAvulsos.map((r, i) => (
+                  <TableRow key={`avulso-${i}`}>
+                    <TableCell className="text-sm font-medium">{r.cliente}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      valor fechado (sem base)
+                    </TableCell>
+                    <TableCell colSpan={2} className="text-right text-xs text-muted-foreground">
+                      conferir pelo combinado
+                    </TableCell>
+                    <TableCell className="text-right font-semibold">{r.valor}</TableCell>
+                    <TableCell className="text-xs">
+                      {r.condicao ? CONDICAO_LABEL[r.condicao] : r.modalidade || "—"}
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap text-xs">
+                      {r.boletoEmissao ? formatDateBR(r.boletoEmissao) : "não informado"}
+                    </TableCell>
+                  </TableRow>
+                ))}
+                <TableRow>
+                  <TableCell colSpan={4} className="text-sm font-bold">
+                    Total a receber
+                  </TableCell>
+                  <TableCell className="text-right text-base font-bold tabular-nums text-sky-600 dark:text-sky-400">
+                    {formatarReais(dados.totalReceber)}
+                  </TableCell>
+                  <TableCell colSpan={2} />
+                </TableRow>
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      )}
+
+      {dados.detalhados.length > 0 && (
+        <Card className="card-soft">
+          <CardHeader className="pb-2">
+            <CardTitle className="text-base">Detalhamento por carga — antecipação e trocou/pagou</CardTitle>
+            <CardDescription>
+              Para estes clientes o pagamento é conferido carga a carga: dia, nº de cargas, m³ de
+              cada carga e valor, já com o total do mês.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-4">
+            {dados.detalhados.map((d) => (
+              <div key={d.paymentId} className="overflow-hidden rounded-lg border">
+                <div className="flex flex-wrap items-center justify-between gap-2 border-b bg-secondary/40 px-3 py-2">
+                  <div>
+                    <span className="text-sm font-semibold">{d.cliente}</span>
+                    <Badge variant="secondary" className="ml-2">
+                      {CONDICAO_LABEL[d.condicao]}
+                    </Badge>
+                    <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                      {BASE_CALCULO_LABEL[d.base]} · {formatarReais(d.valorUnitario)} por{" "}
+                      {UNIDADE[d.base] === "cargas" ? "carga" : UNIDADE[d.base]}
+                      {d.quantidadeAntecipada
+                        ? ` · antecipação de ${formatarQuantidade("carga", {
+                            volumeM3: 0,
+                            toneladas: 0,
+                            cargas: d.quantidadeAntecipada,
+                          })}`
+                        : ""}
+                    </span>
+                  </div>
+                  <div className="text-right text-xs">
+                    <span className="block text-muted-foreground">
+                      {d.cargas.length} dia(s) · {d.totalCargas} carga(s) · {formatM3(d.totalM3)} m³
+                    </span>
+                    <b className="text-sm tabular-nums">{formatarReais(d.totalValor)}</b>
+                  </div>
+                </div>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Dia</TableHead>
+                      <TableHead className="text-right">Cargas</TableHead>
+                      <TableHead className="text-right">m³</TableHead>
+                      <TableHead className="text-right">Valor</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {d.cargas.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={4} className="text-xs text-muted-foreground">
+                          Sem coletas lançadas neste mês.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      d.cargas.map((c, i) => (
+                        <TableRow key={`${d.paymentId}-${c.dia}-${i}`}>
+                          <TableCell className="whitespace-nowrap text-xs">
+                            {formatDateBR(c.dia)}
+                          </TableCell>
+                          <TableCell className="text-right text-xs tabular-nums">
+                            {c.cargas}
+                          </TableCell>
+                          <TableCell className="text-right text-xs tabular-nums">
+                            {formatM3(c.volumeM3)} m³
+                          </TableCell>
+                          <TableCell className="text-right text-xs tabular-nums">
+                            {c.valor != null ? formatarReais(c.valor) : "—"}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      )}
 
       {dados.pendentes.length > 0 && (
         <Card className="card-soft">

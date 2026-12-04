@@ -3684,11 +3684,15 @@ export type Database = {
         Row: {
           a_pagar_maquina: string | null
           base_calculo: string | null
+          boleto_emissao: string | null
           client_id: string | null
+          condicao: string | null
           created_at: string
+          direcao: string | null
           id: string
           label: string | null
           modalidade: string | null
+          quantidade_antecipada: number | null
           tipo_servico: string | null
           valor_a_pagar: string | null
           valor_unitario: number | null
@@ -3696,11 +3700,15 @@ export type Database = {
         Insert: {
           a_pagar_maquina?: string | null
           base_calculo?: string | null
+          boleto_emissao?: string | null
           client_id?: string | null
+          condicao?: string | null
           created_at?: string
+          direcao?: string | null
           id: string
           label?: string | null
           modalidade?: string | null
+          quantidade_antecipada?: number | null
           tipo_servico?: string | null
           valor_a_pagar?: string | null
           valor_unitario?: number | null
@@ -3708,11 +3716,15 @@ export type Database = {
         Update: {
           a_pagar_maquina?: string | null
           base_calculo?: string | null
+          boleto_emissao?: string | null
           client_id?: string | null
+          condicao?: string | null
           created_at?: string
+          direcao?: string | null
           id?: string
           label?: string | null
           modalidade?: string | null
+          quantidade_antecipada?: number | null
           tipo_servico?: string | null
           valor_a_pagar?: string | null
           valor_unitario?: number | null
