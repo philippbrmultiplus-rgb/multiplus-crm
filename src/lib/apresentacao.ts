@@ -6,7 +6,8 @@ import { diasUteisNoMes } from "./calendario";
 import { diasUteisDoMes, metaDoAno, metaDoMes, metasDoMes } from "./metas";
 import { formatDateBR } from "./geo";
 import { BASE_LAT, BASE_LNG, roadKm, toLocalDateKey } from "./geo";
-import type { AppState, Client, MonthlyVolume } from "./types";
+import type { AppState, CacambasTipo, Client, MonthlyVolume, SegmentoHistorico } from "./types";
+import { indexarSegmentoHistorico, segmentoNoMes } from "./segmentoHistorico";
 
 export const NOMES_MES = [
   "Janeiro",
@@ -286,21 +287,32 @@ interface Linha {
   valores: Map<string, number>;
 }
 
-function montarLinhas(volumes: MonthlyVolume[], clients: Client[]): Linha[] {
+function montarLinhas(
+  volumes: MonthlyVolume[],
+  clients: Client[],
+  segmentHistory: SegmentoHistorico[] = [],
+): Linha[] {
   const porCliente = new Map<string, Client>();
   for (const c of clients) porCliente.set(c.id, c);
 
+  const indiceSegmentos = indexarSegmentoHistorico(segmentHistory);
+
   const mapa = new Map<string, Linha>();
   for (const v of volumes) {
-    const chave = v.clientId ?? `sem:${v.label ?? v.id}`;
     const cliente = v.clientId ? porCliente.get(v.clientId) : undefined;
+    const segmentoDoCliente = v.clientId
+      ? segmentoNoMes(indiceSegmentos, v.clientId, v.month, cliente?.segment ?? "")
+      : "";
+    const chave = v.clientId
+      ? `${v.clientId}|${segmentoDoCliente}`
+      : `sem:${v.label ?? v.id}`;
     let linha = mapa.get(chave);
     if (!linha) {
       linha = {
         chave,
         nome: cliente?.name ?? v.label ?? SEM_CADASTRO,
         cidade: cliente?.city ?? "",
-        segmento: normalizarSegmento(cliente?.segment ?? ""),
+        segmento: normalizarSegmento(segmentoDoCliente),
         comercial: cliente?.segmentoComercial?.trim() || "Sem segmento",
         valores: new Map(),
       };
@@ -355,7 +367,7 @@ export function construirApresentacao(state: AppState, mes: string): Apresentaca
   const mesesBase = [...anteriores, alvo];
   const parcial = alvo.slice(0, 7) === mesAtual;
 
-  const linhas = montarLinhas(state.volumes, state.clients);
+  const linhas = montarLinhas(state.volumes, state.clients, state.segmentHistory ?? []);
   const totalDoMes = (m: string) => linhas.reduce((acc, l) => acc + (l.valores.get(m) ?? 0), 0);
 
   const total = totalDoMes(alvo);

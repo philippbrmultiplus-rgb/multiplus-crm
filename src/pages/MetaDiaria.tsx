@@ -21,6 +21,7 @@ import { useData } from "@/lib/DataContext";
 import { diasUteisNoPeriodo, feriadosNoMes } from "@/lib/calendario";
 import { metasDoMes } from "@/lib/metas";
 import { formatM3, mesLabel, toLocalDateKey } from "@/lib/geo";
+import { indexarSegmentoHistorico, segmentoNaData } from "@/lib/segmentoHistorico";
 
 /** grupos do acompanhamento: os tipos de cada segmento entram juntos */
 const GRUPOS = [
@@ -108,6 +109,12 @@ export default function MetaDiaria() {
     return mapa;
   }, [clients]);
 
+  // o segmento usado é o vigente na data da coleta (troca de segmento não mexe no passado)
+  const indiceSegmentos = useMemo(
+    () => indexarSegmentoHistorico(state.segmentHistory ?? []),
+    [state.segmentHistory],
+  );
+
   const carregar = useCallback(async () => {
     setCarregando(true);
     const { data, error } = await supabase
@@ -128,7 +135,14 @@ export default function MetaDiaria() {
       const dia = String(row.collect_date ?? "").slice(0, 10);
       if (!dia) continue;
       toneladas[dia] = (toneladas[dia] ?? 0) + (Number(row.toneladas) || 0);
-      const grupo = grupoDoSegmento(segmentoPorCliente.get(String(row.client_id)) ?? "");
+      const clientId = String(row.client_id ?? "");
+      const segmentoNaColeta = segmentoNaData(
+        indiceSegmentos,
+        clientId,
+        dia,
+        segmentoPorCliente.get(clientId) ?? "",
+      );
+      const grupo = grupoDoSegmento(segmentoNaColeta);
       if (!grupo) continue;
       const valores = acumulado[dia] ?? vazio();
       valores[grupo] += Number(row.volume_m3 ?? 0);
@@ -138,7 +152,7 @@ export default function MetaDiaria() {
     setPorDia(acumulado);
     setToneladasDia(toneladas);
     setCarregando(false);
-  }, [inicio, fim, segmentoPorCliente]);
+  }, [inicio, fim, segmentoPorCliente, indiceSegmentos]);
 
   useEffect(() => {
     void carregar();

@@ -276,6 +276,14 @@ export interface ClientPayment {
   valorUnitario?: number | null;
 }
 
+/** segmento logístico de um cliente a partir de uma data (histórico de trocas) */
+export interface SegmentoHistorico {
+  clientId: string;
+  segment: string;
+  /** yyyy-mm-dd: vale a partir deste dia */
+  from: string;
+}
+
 /** situação da atividade comercial (fluxo de aprovação) */
 export type AtividadeStatus = "aberta" | "aguardando_aprovacao" | "finalizada";
 
@@ -447,6 +455,8 @@ export interface AppState {
   fila: FilaCliente[];
   faturamento: FaturamentoCliente[];
   cadence: ClientCadence[];
+  /** histórico de segmento logístico por cliente (mudanças passam a valer na data) */
+  segmentHistory: SegmentoHistorico[];
   internalProspects: InternalProspect[];
   internalProspectNotes: InternalProspectNote[];
   clientProspectNotes: ClientProspectNote[];

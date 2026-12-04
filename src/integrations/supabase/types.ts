@@ -3760,6 +3760,27 @@ export type Database = {
           },
         ]
       }
+      client_segment_history: {
+        Row: {
+          client_id: string
+          created_at: string
+          from_date: string
+          segment: string
+        }
+        Insert: {
+          client_id: string
+          created_at?: string
+          from_date: string
+          segment?: string
+        }
+        Update: {
+          client_id?: string
+          created_at?: string
+          from_date?: string
+          segment?: string
+        }
+        Relationships: []
+      }
       clientes_excluidos: {
         Row: {
           deleted_at: string
@@ -4515,39 +4536,6 @@ export type Database = {
   realtime: {
     Tables: {
       messages: {
-        Row: {
-          event: string | null
-          extension: string
-          id: string
-          inserted_at: string
-          payload: Json | null
-          private: boolean | null
-          topic: string
-          updated_at: string
-        }
-        Insert: {
-          event?: string | null
-          extension: string
-          id?: string
-          inserted_at?: string
-          payload?: Json | null
-          private?: boolean | null
-          topic: string
-          updated_at?: string
-        }
-        Update: {
-          event?: string | null
-          extension?: string
-          id?: string
-          inserted_at?: string
-          payload?: Json | null
-          private?: boolean | null
-          topic?: string
-          updated_at?: string
-        }
-        Relationships: []
-      }
-      messages_2026_11_30: {
         Row: {
           event: string | null
           extension: string

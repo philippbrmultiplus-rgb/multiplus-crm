@@ -13,12 +13,16 @@ import { SUPABASE_URL, supabase } from "@/integrations/supabase/client";
 import { clientsPLN, seedPaymentsPLN } from "@/data/clientsPLN";
 import type {
   AppState,
+  CacambasMes,
+  CacambasTipo,
   Client,
   ClientAlert,
   ClientCadence,
   ClientNote,
   ClientPayment,
   ClientProspectNote,
+  FaturamentoCliente,
+  FilaCliente,
   InternalProspect,
   InternalProspectNote,
   MetaMes,
@@ -31,6 +35,7 @@ import type {
   Settings,
   Atividade,
   AtividadeStatus,
+  SegmentoHistorico,
   Tier,
   Visit,
   VisitStatus,
@@ -445,6 +450,7 @@ function emptyState(): AppState {
     fila: [],
     faturamento: [],
     cadence: [],
+    segmentHistory: [],
     internalProspects: [],
     internalProspectNotes: [],
     clientProspectNotes: [],
@@ -469,6 +475,7 @@ function loadLocalCache(): AppState | null {
           faturamento: parsed.faturamento ?? [],
           payments: parsed.payments ?? [],
           cadence: parsed.cadence ?? [],
+          segmentHistory: parsed.segmentHistory ?? [],
           internalProspects: parsed.internalProspects ?? [],
           internalProspectNotes: parsed.internalProspectNotes ?? [],
           clientProspectNotes: parsed.clientProspectNotes ?? [],
@@ -1287,6 +1294,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       internalProspectNotesRes,
       clientProspectNotesRes,
       clientNotesRes,
+      segmentHistoryRes,
       permissoesRes,
     ] = await Promise.all([
       supabase.from("clients").select("*").order("name"),
@@ -1307,6 +1315,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       supabase.from("internal_prospect_notes").select("*").order("created_at"),
       supabase.from("client_prospect_notes").select("*").order("created_at"),
       supabase.from("client_notes").select("*").order("created_at", { ascending: false }),
+      supabase.from("client_segment_history").select("client_id, segment, from_date"),
       supabase.from("user_permissoes").select("*"),
     ]);
 
@@ -1359,6 +1368,15 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const clientNotes = (clientNotesRes.data ?? []).map((r) =>
       clientNoteFromRow(r as unknown as Record<string, any>),
     );
+    if (segmentHistoryRes.error) console.warn("histórico de segmento:", segmentHistoryRes.error.message);
+    const segmentHistory: SegmentoHistorico[] = (segmentHistoryRes.data ?? []).map((r) => {
+      const row = r as unknown as Record<string, any>;
+      return {
+        clientId: String(row.client_id ?? ""),
+        segment: String(row.segment ?? ""),
+        from: String(row.from_date ?? "").slice(0, 10),
+      };
+    });
     setPermissoes(
       (permissoesRes.data ?? []).map((r) => permissaoFromRow(r as unknown as Record<string, any>)),
     );
@@ -1380,6 +1398,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       fila,
       faturamento,
       cadence,
+      segmentHistory,
       internalProspects,
       internalProspectNotes,
       clientProspectNotes,
@@ -2115,6 +2134,54 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const updateClient = useCallback(
     (id: string, patch: Partial<Client>) => {
       const antes = state.clients.find((c) => c.id === id) ?? null;
+      // troca de segmento: o novo passa a valer a partir de hoje; os volumes
+      // lançados antes continuam no segmento antigo (histórico de vigência)
+      if (patch.segment !== undefined && antes && patch.segment !== antes.segment) {
+        const hoje = toLocalDateKey(new Date().toISOString());
+        const registro: SegmentoHistorico = {
+          clientId: id,
+          segment: patch.segment,
+          from: hoje,
+        };
+        const tinhaHistorico = state.segmentHistory.some((h) => h.clientId === id);
+        const anteriores: SegmentoHistorico[] = tinhaHistorico
+          ? []
+          : [{ clientId: id, segment: antes.segment ?? "", from: "1900-01-01" }];
+        setAppState((prev) => ({
+          ...prev,
+          segmentHistory: [
+            ...prev.segmentHistory.filter(
+              (h) => !(h.clientId === id && (h.from === hoje || anteriores.some((a) => a.from === h.from))),
+            ),
+            ...anteriores,
+            registro,
+          ],
+        }));
+        void (async () => {
+          if (anteriores.length > 0) {
+            const { error } = await supabase
+              .from("client_segment_history")
+              .upsert(
+                {
+                  client_id: id,
+                  segment: antes.segment ?? "",
+                  from_date: anteriores[0].from,
+                },
+                { onConflict: "client_id,from_date" },
+              );
+            if (error) console.warn("histórico de segmento (anterior):", error.message);
+          }
+        })();
+        void (async () => {
+          const { error } = await supabase
+            .from("client_segment_history")
+            .upsert(
+              { client_id: id, segment: patch.segment, from_date: hoje },
+              { onConflict: "client_id,from_date" },
+            );
+          if (error) console.warn("histórico de segmento:", error.message);
+        })();
+      }
       setAppState((prev) => ({
         ...prev,
         clients: prev.clients.map((c) => (c.id === id ? { ...c, ...patch } : c)),
@@ -2203,7 +2270,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         toast.success("Endereço localizado no mapa — distância da base atualizada.", { id: aviso });
       })();
     },
-    [setAppState, state.clients],
+    [setAppState, state.clients, state.segmentHistory],
   );
 
   /** histórico de trocas/coletas de um cliente (data, volume em m³ e nº de trocas) */
@@ -2452,6 +2519,16 @@ export function DataProvider({ children }: { children: ReactNode }) {
               console.error("cadastrar cliente:", error.message);
               toast.error("Não foi possível salvar o cliente", { description: error.message });
             }
+          });
+        // vigência inicial do segmento: vale para qualquer volume lançado daqui pra frente
+        void supabase
+          .from("client_segment_history")
+          .upsert(
+            { client_id: c.id, segment: c.segment ?? "", from_date: "1900-01-01" },
+            { onConflict: "client_id,from_date" },
+          )
+          .then(({ error }) => {
+            if (error) console.warn("histórico de segmento:", error.message);
           });
         // se já informou a data da última troca, registra no histórico de coletas
         if (c.lastCollectAt) {
@@ -4195,6 +4272,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         volumes: parsed.volumes ?? [],
         payments: parsed.payments ?? [],
         cadence: parsed.cadence ?? [],
+        segmentHistory: parsed.segmentHistory ?? [],
         internalProspects: parsed.internalProspects ?? [],
         internalProspectNotes: parsed.internalProspectNotes ?? [],
         clientProspectNotes: parsed.clientProspectNotes ?? [],

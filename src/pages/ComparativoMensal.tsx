@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/table";
 import { useData } from "@/lib/DataContext";
 import { normalizarSegmento } from "@/lib/apresentacao";
+import { indexarSegmentoHistorico, segmentoNoMes } from "@/lib/segmentoHistorico";
 import { diasUteisNoMes, feriadosNoMes } from "@/lib/calendario";
 import { formatDateBR, formatM3, mesLabel, toLocalDateKey } from "@/lib/geo";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -82,21 +83,34 @@ export default function ComparativoMensal() {
   const quedaPct = (l: Linha) =>
     !mesDe || !l.valores[mesDe] ? 0 : Math.round((l.queda / l.valores[mesDe]) * 100);
 
-  // agrupa por cliente cadastrado (ou pela linha da planilha, quando não há cadastro)
+  // histórico de segmento: cada mês fica no segmento vigente quando o mês começou
+  const indiceSegmentos = useMemo(
+    () => indexarSegmentoHistorico(state.segmentHistory ?? []),
+    [state.segmentHistory],
+  );
+
+  // agrupa por cliente cadastrado (ou pela linha da planilha, quando não há cadastro).
+  // Cliente que trocou de segmento aparece uma vez por segmento, cada um com os seus meses.
   const linhas = useMemo<Linha[]>(() => {
     const mapa = new Map<string, Omit<Linha, "total">>();
     for (const v of volumes) {
-      const key = v.clientId ?? `sem:${v.label ?? v.id}`;
       const cliente = v.clientId ? clients.find((c) => c.id === v.clientId) : undefined;
+      const segmentoDoCliente = v.clientId
+        ? segmentoNoMes(indiceSegmentos, v.clientId, v.month, cliente?.segment ?? "")
+        : "";
+      const key = v.clientId ? `${v.clientId}|${segmentoDoCliente}` : `sem:${v.label ?? v.id}`;
       const linha =
         mapa.get(key) ??
         {
           key,
           nome: cliente?.name ?? v.label ?? "—",
-          segmento: normalizarSegmento(cliente?.segment ?? ""),
+          segmento: normalizarSegmento(segmentoDoCliente),
           semCadastro: !v.clientId,
           valores: {} as Record<string, number>,
           toneladas: {} as Record<string, number>,
+          totalToneladas: 0,
+          media: 0,
+          queda: 0,
         };
       linha.valores[v.month] = (linha.valores[v.month] ?? 0) + v.volumeM3;
       linha.toneladas[v.month] = (linha.toneladas[v.month] ?? 0) + (v.toneladas ?? 0);
@@ -114,7 +128,7 @@ export default function ComparativoMensal() {
         queda: mesDe && mesPara ? (l.valores[mesDe] ?? 0) - (l.valores[mesPara] ?? 0) : 0,
       };
     });
-  }, [volumes, clients, meses, mesDe, mesPara]);
+  }, [volumes, clients, meses, mesDe, mesPara, indiceSegmentos]);
 
   const totalGeral = useMemo(() => linhas.reduce((acc, l) => acc + l.total, 0), [linhas]);
   const totalPorMes = useMemo(() => {
