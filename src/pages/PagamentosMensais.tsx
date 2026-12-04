@@ -544,7 +544,7 @@ export default function PagamentosMensais() {
       l.servico,
       l.cargas,
       l.volumeM3,
-      l.base === "tonelada" ? (l.toneladas > 0 ? l.toneladas : "") : "",
+      l.toneladas > 0 ? l.toneladas : "",
       BASE_LABEL[l.base],
       l.valorUnitario,
       l.valor ?? "",
@@ -589,7 +589,17 @@ export default function PagamentosMensais() {
   const salvarPeso = async (linha: LinhaPagamento) => {
     const n = parseNumero(pesosTexto[linha.paymentId] ?? "");
     const toneladas = n != null && n > 0 ? n : null;
-    if ((pesosSalvos.current[linha.paymentId] ?? null) === toneladas) return;
+    if ((pesosSalvos.current[linha.paymentId] ?? null) === toneladas) {
+      // campo vazio/inválido sem peso manual: volta a mostrar o peso do histórico
+      if (toneladas == null && pesosTexto[linha.paymentId] !== undefined) {
+        setPesosTexto((prev) => {
+          const next = { ...prev };
+          delete next[linha.paymentId];
+          return next;
+        });
+      }
+      return;
+    }
     const mesSalvo = mes;
     setSalvandoPeso((prev) => ({ ...prev, [linha.paymentId]: true }));
     const erro = await savePaymentWeight({
@@ -613,26 +623,34 @@ export default function PagamentosMensais() {
           else delete next[linha.paymentId];
           return next;
         });
-        setPesosTexto((prev) => ({
-          ...prev,
-          [linha.paymentId]:
-            anterior != null
-              ? anterior.toLocaleString("pt-BR", { maximumFractionDigits: 2 })
-              : "",
-        }));
+        setPesosTexto((prev) => {
+          const next = { ...prev };
+          if (anterior != null) {
+            next[linha.paymentId] = anterior.toLocaleString("pt-BR", {
+              maximumFractionDigits: 2,
+            });
+          } else {
+            delete next[linha.paymentId];
+          }
+          return next;
+        });
       }
       return;
     }
     pesosSalvos.current[linha.paymentId] = toneladas ?? 0;
     if (toneladas == null) delete pesosSalvos.current[linha.paymentId];
     if (mesAtual.current === mesSalvo) {
-      setPesosTexto((prev) => ({
-        ...prev,
-        [linha.paymentId]:
-          toneladas != null
-            ? toneladas.toLocaleString("pt-BR", { maximumFractionDigits: 2 })
-            : "",
-      }));
+      setPesosTexto((prev) => {
+        const next = { ...prev };
+        if (toneladas != null) {
+          next[linha.paymentId] = toneladas.toLocaleString("pt-BR", {
+            maximumFractionDigits: 2,
+          });
+        } else {
+          delete next[linha.paymentId];
+        }
+        return next;
+      });
     }
   };
 
@@ -1004,7 +1022,10 @@ export default function PagamentosMensais() {
                         {l.base === "tonelada" ? (
                           <div className="flex items-center justify-end gap-1">
                             <Input
-                              value={pesosTexto[l.paymentId] ?? ""}
+                              value={
+                                pesosTexto[l.paymentId] ??
+                                (l.toneladas > 0 ? numero(l.toneladas) : "")
+                              }
                               onChange={(e) => atualizarPeso(l, e.target.value)}
                               onBlur={() => void salvarPeso(l)}
                               onKeyDown={(e) => {
@@ -1014,9 +1035,11 @@ export default function PagamentosMensais() {
                               placeholder="0"
                               disabled={!podeEditarPeso}
                               title={
-                                podeEditarPeso
-                                  ? "Informe o peso do mês em toneladas"
-                                  : "Somente o coordenador pode informar o peso do mês"
+                                !podeEditarPeso
+                                  ? "Somente o coordenador pode informar o peso do mês"
+                                  : pesosTexto[l.paymentId] == null && l.toneladas > 0
+                                    ? "Peso lançado no histórico do mês — edite para ajustar"
+                                    : "Informe o peso do mês em toneladas"
                               }
                               aria-label={`Peso do mês de ${l.cliente}, em toneladas`}
                               className={`h-6 w-16 rounded-sm border-border/80 bg-background px-1 text-right text-[11px] tabular-nums ${
@@ -1028,6 +1051,13 @@ export default function PagamentosMensais() {
                               <Loader2 className="h-3 w-3 animate-spin text-muted-foreground" />
                             )}
                           </div>
+                        ) : l.toneladas > 0 ? (
+                          <span
+                            className="text-[11px] tabular-nums"
+                            title="Peso lançado no histórico do mês"
+                          >
+                            {numero(l.toneladas)} t
+                          </span>
                         ) : (
                           <span className="text-[11px] text-muted-foreground">—</span>
                         )}
@@ -1470,6 +1500,15 @@ export default function PagamentosMensais() {
               </p>
 
               <div className="space-y-1 text-sm">
+                {detalheCargas.linha.base === "tonelada" &&
+                  detalheCargas.linha.toneladas > 0 && (
+                    <p>
+                      <span className="text-muted-foreground">Peso do mês: </span>
+                      <span className="font-semibold">
+                        {numero(detalheCargas.linha.toneladas)} t
+                      </span>
+                    </p>
+                  )}
                 <p>
                   <span className="text-muted-foreground">Forma de pagamento: </span>
                   <span className="font-semibold">
