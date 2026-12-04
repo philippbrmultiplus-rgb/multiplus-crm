@@ -719,11 +719,11 @@ export default function PagamentosMensais() {
           <div className="overflow-hidden rounded-lg border">
             <Table>
               <TableHeader>
-                <TableRow className="bg-secondary/60 hover:bg-secondary/60">
+                <TableRow className="bg-primary hover:bg-primary">
                   {["Forma de pagamento", "Clientes", "Cargas", "Valor", "Como tratar"].map((t) => (
                     <TableHead
                       key={t}
-                      className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
+                      className="h-8 px-2 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground"
                     >
                       {t}
                     </TableHead>
@@ -732,68 +732,85 @@ export default function PagamentosMensais() {
               </TableHeader>
               <TableBody>
                 <TableRow>
-                  <TableCell>
-                    <Badge variant="outline" className={BADGE_FECHAMENTO}>
+                  <TableCell className="px-2 py-1">
+                    <Badge variant="outline" className={`${BADGE_FECHAMENTO} px-1.5 py-0 text-[10px]`}>
                       Fechamento mensal
                     </Badge>
                   </TableCell>
-                  <TableCell className="tabular-nums">{dados.clientesFechamento}</TableCell>
-                  <TableCell className="tabular-nums">{numero(dados.cargasFechamento)}</TableCell>
-                  <TableCell className="font-semibold tabular-nums">
+                  <TableCell className="px-2 py-1 text-xs tabular-nums">
+                    {dados.clientesFechamento}
+                  </TableCell>
+                  <TableCell className="px-2 py-1 text-xs tabular-nums">
+                    {numero(dados.cargasFechamento)}
+                  </TableCell>
+                  <TableCell className="px-2 py-1 text-xs font-semibold tabular-nums">
                     {formatarReais(dados.totalFechamento)}
                   </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
+                  <TableCell className="px-2 py-1 text-[11px] text-muted-foreground">
                     Entra no total a pagar do mês. Vencimento no mês seguinte, no dia combinado com
                     cada cliente.
                   </TableCell>
                 </TableRow>
                 <TableRow>
-                  <TableCell>
-                    <Badge variant="outline" className={BADGE_ANTECIPACAO}>
+                  <TableCell className="px-2 py-1">
+                    <Badge
+                      variant="outline"
+                      className={`${BADGE_ANTECIPACAO} px-1.5 py-0 text-[10px]`}
+                    >
                       Antecipação de cargas
                     </Badge>
                   </TableCell>
-                  <TableCell className="tabular-nums">{dados.resumoAntecipacao.clientes}</TableCell>
-                  <TableCell className="tabular-nums">
+                  <TableCell className="px-2 py-1 text-xs tabular-nums">
+                    {dados.resumoAntecipacao.clientes}
+                  </TableCell>
+                  <TableCell className="px-2 py-1 text-xs tabular-nums">
                     {numero(dados.resumoAntecipacao.cargas)}
                   </TableCell>
-                  <TableCell className="font-semibold tabular-nums">
+                  <TableCell className="px-2 py-1 text-xs font-semibold tabular-nums">
                     {formatarReais(dados.resumoAntecipacao.valor)}
                   </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
+                  <TableCell className="px-2 py-1 text-[11px] text-muted-foreground">
                     O cliente já pagou um pacote de cargas adiantado: conferir o saldo antes de
                     pagar.
                   </TableCell>
                 </TableRow>
                 {dados.resumoTrocou.clientes > 0 || dados.resumoTrocou.cargas > 0 ? (
                   <TableRow>
-                    <TableCell>
-                      <Badge variant="outline" className={BADGE_TROCOU}>
+                    <TableCell className="px-2 py-1">
+                      <Badge variant="outline" className={`${BADGE_TROCOU} px-1.5 py-0 text-[10px]`}>
                         Trocou, pagou
                       </Badge>
                     </TableCell>
-                    <TableCell className="tabular-nums">{dados.resumoTrocou.clientes}</TableCell>
-                    <TableCell className="tabular-nums">
+                    <TableCell className="px-2 py-1 text-xs tabular-nums">
+                      {dados.resumoTrocou.clientes}
+                    </TableCell>
+                    <TableCell className="px-2 py-1 text-xs tabular-nums">
                       {numero(dados.resumoTrocou.cargas)}
                     </TableCell>
-                    <TableCell className="font-semibold tabular-nums">
+                    <TableCell className="px-2 py-1 text-xs font-semibold tabular-nums">
                       {formatarReais(dados.resumoTrocou.valor)}
                     </TableCell>
-                    <TableCell className="text-xs text-muted-foreground">
+                    <TableCell className="px-2 py-1 text-[11px] text-muted-foreground">
                       O cliente é pago na hora da troca: conferir carga por carga antes de pagar.
                     </TableCell>
                   </TableRow>
                 ) : null}
                 <TableRow>
-                  <TableCell>
-                    <Badge variant="outline" className={BADGE_SEM_DADOS}>
+                  <TableCell className="px-2 py-1">
+                    <Badge variant="outline" className={`${BADGE_SEM_DADOS} px-1.5 py-0 text-[10px]`}>
                       Sem dados de pagamento
                     </Badge>
                   </TableCell>
-                  <TableCell className="tabular-nums">{dados.semDados.length}</TableCell>
-                  <TableCell className="tabular-nums">{numero(dados.cargasSemDados)}</TableCell>
-                  <TableCell className="font-semibold text-muted-foreground">—</TableCell>
-                  <TableCell className="text-xs text-muted-foreground">
+                  <TableCell className="px-2 py-1 text-xs tabular-nums">
+                    {dados.semDados.length}
+                  </TableCell>
+                  <TableCell className="px-2 py-1 text-xs tabular-nums">
+                    {numero(dados.cargasSemDados)}
+                  </TableCell>
+                  <TableCell className="px-2 py-1 text-xs font-semibold text-muted-foreground">
+                    —
+                  </TableCell>
+                  <TableCell className="px-2 py-1 text-[11px] text-muted-foreground">
                     Cadastrar o valor e a base de cálculo no cliente para entrar no fechamento.
                   </TableCell>
                 </TableRow>
@@ -852,37 +869,37 @@ export default function PagamentosMensais() {
         </CardHeader>
         <CardContent>
           <div className="overflow-hidden rounded-md border border-border shadow-sm">
-            <Table className="border-collapse text-xs [&_td]:border-r [&_td]:border-border/60 [&_td:last-child]:border-r-0 [&_th]:border-r [&_th]:border-emerald-600/50 [&_th:last-child]:border-r-0">
+            <Table className="border-collapse text-xs [&_td]:border-r [&_td]:border-border/60 [&_td:last-child]:border-r-0 [&_th]:border-r [&_th]:border-primary-foreground/20 [&_th:last-child]:border-r-0">
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="h-8 rounded-tl-md bg-emerald-700 px-2 text-[10px] font-semibold uppercase tracking-wide text-white">
+                  <TableHead className="h-8 rounded-tl-md bg-primary px-2 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
                     Cliente
                   </TableHead>
-                  <TableHead className="h-8 bg-emerald-700 px-2 text-[10px] font-semibold uppercase tracking-wide text-white">
+                  <TableHead className="h-8 bg-primary px-2 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
                     Cidade
                   </TableHead>
-                  <TableHead className="h-8 bg-emerald-700 px-2 text-[10px] font-semibold uppercase tracking-wide text-white">
+                  <TableHead className="h-8 bg-primary px-2 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
                     Serviço
                   </TableHead>
-                  <TableHead className="h-8 bg-emerald-700 px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-white">
+                  <TableHead className="h-8 bg-primary px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
                     Cargas
                   </TableHead>
-                  <TableHead className="h-8 bg-emerald-700 px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-white">
+                  <TableHead className="h-8 bg-primary px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
                     Volume
                   </TableHead>
-                  <TableHead className="h-8 bg-emerald-700 px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-white">
+                  <TableHead className="h-8 bg-primary px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
                     Peso (t)
                   </TableHead>
-                  <TableHead className="h-8 bg-emerald-700 px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-white">
+                  <TableHead className="h-8 bg-primary px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
                     Valor unitário
                   </TableHead>
-                  <TableHead className="h-8 bg-emerald-700 px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-white">
+                  <TableHead className="h-8 bg-primary px-2 text-right text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
                     Total
                   </TableHead>
-                  <TableHead className="h-8 bg-emerald-700 px-2 text-[10px] font-semibold uppercase tracking-wide text-white">
+                  <TableHead className="h-8 bg-primary px-2 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
                     Vencimento
                   </TableHead>
-                  <TableHead className="h-8 rounded-tr-md bg-emerald-700 px-2 text-[10px] font-semibold uppercase tracking-wide text-white">
+                  <TableHead className="h-8 rounded-tr-md bg-primary px-2 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
                     Forma de pagamento
                   </TableHead>
                 </TableRow>
@@ -899,7 +916,7 @@ export default function PagamentosMensais() {
                   lista.map((l) => (
                     <TableRow
                       key={l.paymentId}
-                      className="hover:bg-emerald-50/50 dark:hover:bg-emerald-950/20"
+                      className="hover:bg-primary/5 dark:hover:bg-primary/10"
                     >
                       <TableCell className="whitespace-nowrap px-2 py-1 text-xs font-medium leading-tight">
                         {l.cliente}
@@ -997,7 +1014,7 @@ export default function PagamentosMensais() {
                   ))
                 )}
                 {lista.length > 0 && (
-                  <TableRow className="border-t-2 border-emerald-600/40 bg-emerald-50 hover:bg-emerald-50 dark:bg-emerald-950/30 dark:hover:bg-emerald-950/30">
+                  <TableRow className="border-t-2 border-primary/40 bg-primary/5 hover:bg-primary/5 dark:bg-primary/10 dark:hover:bg-primary/10">
                     <TableCell colSpan={3} className="px-2 py-1 text-[11px] font-semibold">
                       TOTAL DA LISTA
                     </TableCell>
@@ -1080,11 +1097,11 @@ export default function PagamentosMensais() {
                 </div>
                 <Table className="text-xs [&_td]:border-r [&_td]:border-border/50 [&_td:last-child]:border-r-0 [&_th]:border-r [&_th]:border-border/50 [&_th:last-child]:border-r-0">
                   <TableHeader>
-                    <TableRow className="bg-secondary/30 hover:bg-secondary/30">
+                    <TableRow className="bg-primary hover:bg-primary">
                       {["Dia", "Cargas", "Metragem", "Equivalente", "Valor"].map((t, i) => (
                         <TableHead
                           key={t}
-                          className={`h-7 px-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground ${
+                          className={`h-7 px-2 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground ${
                             i > 0 ? "text-right" : ""
                           }`}
                         >
@@ -1154,11 +1171,11 @@ export default function PagamentosMensais() {
             <div className="max-h-72 overflow-auto rounded-md border">
               <Table className="text-xs">
                 <TableHeader>
-                  <TableRow className="bg-secondary/60 hover:bg-secondary/60">
+                  <TableRow className="bg-primary hover:bg-primary">
                     {["Cliente", "Cidade", "Valor por tonelada", "Volume do mês"].map((t, i) => (
                       <TableHead
                         key={t}
-                        className={`h-8 px-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground ${
+                        className={`h-8 px-2 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground ${
                           i === 3 ? "text-right" : ""
                         }`}
                       >
@@ -1203,11 +1220,11 @@ export default function PagamentosMensais() {
             <div className="overflow-hidden rounded-lg border">
               <Table>
                 <TableHeader>
-                  <TableRow className="bg-secondary/60 hover:bg-secondary/60">
+                  <TableRow className="bg-primary hover:bg-primary">
                     {["Cliente", "Cidade", "Valor mensal", "Boleto emitido em"].map((t, i) => (
                       <TableHead
                         key={t}
-                        className={`text-[11px] font-semibold uppercase tracking-wide text-muted-foreground ${
+                        className={`h-8 px-2 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground ${
                           i === 2 ? "text-right" : ""
                         }`}
                       >
@@ -1265,11 +1282,11 @@ export default function PagamentosMensais() {
             <div className="max-h-72 overflow-auto rounded-lg border">
               <Table>
                 <TableHeader>
-                  <TableRow className="bg-secondary/60 hover:bg-secondary/60">
+                  <TableRow className="bg-primary hover:bg-primary">
                     {["Cliente", "Cidade", "Volume do mês", "Cargas equivalentes"].map((t, i) => (
                       <TableHead
                         key={t}
-                        className={`h-8 px-2 text-[10px] font-semibold uppercase tracking-wide text-muted-foreground ${
+                        className={`h-8 px-2 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground ${
                           i > 1 ? "text-right" : ""
                         }`}
                       >
