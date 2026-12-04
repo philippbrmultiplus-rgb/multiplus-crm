@@ -287,68 +287,68 @@ export default function GestaoAtividades() {
       </div>
 
       <Card className="card-soft">
-        <CardHeader className="flex flex-wrap items-start justify-between gap-3 pb-3">
-          <div>
-            <CardTitle className="flex items-center gap-2 text-base">
+        <CardHeader className="pb-3">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
+            <CardTitle className="flex items-center gap-2 whitespace-nowrap text-base">
               <ClipboardCheck className="h-4 w-4 text-primary" /> Atividades em andamento
               {carregando && <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />}
+              <span className="text-xs font-normal text-muted-foreground">
+                {filtradas.length} atividade{filtradas.length === 1 ? "" : "s"}
+              </span>
             </CardTitle>
-            <CardDescription>
-              {filtradas.length} atividade{filtradas.length === 1 ? "" : "s"} na lista
-            </CardDescription>
-          </div>
-          <div className="flex flex-wrap items-center gap-2">
-            <Select value={filtroCliente} onValueChange={setFiltroCliente}>
-              <SelectTrigger className="h-9 w-44">
-                <SelectValue placeholder="Todos os clientes" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todos">Todos os clientes</SelectItem>
-                {opcoes.clientes.map((c) => (
-                  <SelectItem key={c} value={c}>
-                    {c}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={filtroResponsavel} onValueChange={setFiltroResponsavel}>
-              <SelectTrigger className="h-9 w-40">
-                <SelectValue placeholder="Todos os responsáveis" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todos">Todos os responsáveis</SelectItem>
-                {opcoes.responsaveis.map((r) => (
-                  <SelectItem key={r} value={r}>
-                    {r}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={filtroSegmento} onValueChange={setFiltroSegmento}>
-              <SelectTrigger className="h-9 w-44">
-                <SelectValue placeholder="Todos os segmentos" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="todos">Todos os segmentos</SelectItem>
-                {opcoes.segmentos.map((s) => (
-                  <SelectItem key={s} value={s}>
-                    {s}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={filtroSituacao} onValueChange={setFiltroSituacao}>
-              <SelectTrigger className="h-9 w-44">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="abertas">Todas as abertas</SelectItem>
-                <SelectItem value="em_negociacao">Em negociação</SelectItem>
-                <SelectItem value="a_vencer">A vencer</SelectItem>
-                <SelectItem value="vencida">Vencidas</SelectItem>
-                <SelectItem value="aguardando">Aguardando aprovação</SelectItem>
-              </SelectContent>
-            </Select>
+            <div className="flex flex-wrap items-center gap-2">
+              <Select value={filtroCliente} onValueChange={setFiltroCliente}>
+                <SelectTrigger className="h-9 w-44">
+                  <SelectValue placeholder="Todos os clientes" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todos">Todos os clientes</SelectItem>
+                  {opcoes.clientes.map((c) => (
+                    <SelectItem key={c} value={c}>
+                      {c}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={filtroResponsavel} onValueChange={setFiltroResponsavel}>
+                <SelectTrigger className="h-9 w-40">
+                  <SelectValue placeholder="Todos os responsáveis" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todos">Todos os responsáveis</SelectItem>
+                  {opcoes.responsaveis.map((r) => (
+                    <SelectItem key={r} value={r}>
+                      {r}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={filtroSegmento} onValueChange={setFiltroSegmento}>
+                <SelectTrigger className="h-9 w-44">
+                  <SelectValue placeholder="Todos os segmentos" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="todos">Todos os segmentos</SelectItem>
+                  {opcoes.segmentos.map((s) => (
+                    <SelectItem key={s} value={s}>
+                      {s}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={filtroSituacao} onValueChange={setFiltroSituacao}>
+                <SelectTrigger className="h-9 w-44">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="abertas">Todas as abertas</SelectItem>
+                  <SelectItem value="em_negociacao">Em negociação</SelectItem>
+                  <SelectItem value="a_vencer">A vencer</SelectItem>
+                  <SelectItem value="vencida">Vencidas</SelectItem>
+                  <SelectItem value="aguardando">Aguardando aprovação</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
           </div>
         </CardHeader>
         <CardContent className="overflow-x-auto px-0 pb-0">
