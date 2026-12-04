@@ -86,8 +86,12 @@ function vencimentoDoMes(mes: string, dia: number): string {
   ).padStart(2, "0")}`;
 }
 
-/** capacidade da caçamba do cliente ("Caçamba Roll On - 26m³" → 26) */
+/**
+ * Capacidade usada como "carga cheia": segmento Poli é sempre 5 m³;
+ * nos demais, lê a capacidade do equipamento e usa 26 m³ como padrão.
+ */
 function capacidadeDaCacamba(cliente?: Client | null): number {
+  if (cliente?.segment && /poli/i.test(cliente.segment)) return 5;
   const texto = cliente?.equipamento ?? "";
   const achado = texto.match(/(\d+(?:[.,]\d+)?)\s*m³/i);
   const valor = achado ? Number(achado[1].replace(",", ".")) : NaN;
@@ -178,6 +182,7 @@ interface ClienteSemDados {
 
 interface ReceberLinha {
   paymentId: string;
+  clientId: string;
   cliente: string;
   cidade: string;
   valor: number;
@@ -272,6 +277,7 @@ export default function PagamentosMensais() {
         comReceber.add(p.clientId);
         receber.push({
           paymentId: p.id,
+          clientId: p.clientId,
           cliente: cliente.name,
           cidade: cliente.city ?? "",
           valor: valorUnitario > 0 ? valorUnitario : 0,
@@ -430,6 +436,7 @@ export default function PagamentosMensais() {
       totalConferir,
       totalReceber: arredondar(receber.reduce((acc, r) => acc + r.valor, 0)),
       clientesFechamento: new Set(fechamentoComValor.map((l) => l.clientId)).size,
+      clientesReceber: new Set(receber.map((r) => r.clientId)).size,
       cargasFechamento: arredondar(fechamentoComValor.reduce((acc, l) => acc + l.cargas, 0)),
       clientesConferir: new Set(conferir.map((l) => l.clientId)).size,
       cargasConferir: arredondar(conferirComValor.reduce((acc, l) => acc + l.cargas, 0)),
@@ -585,7 +592,7 @@ export default function PagamentosMensais() {
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
         <Card className="card-soft">
           <CardContent className="flex items-start justify-between gap-3 p-4">
             <div className="min-w-0">
@@ -605,6 +612,26 @@ export default function PagamentosMensais() {
             </div>
             <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600 dark:bg-emerald-950/60 dark:text-emerald-400">
               <Wallet className="h-4 w-4" />
+            </span>
+          </CardContent>
+        </Card>
+
+        <Card className="card-soft">
+          <CardContent className="flex items-start justify-between gap-3 p-4">
+            <div className="min-w-0">
+              <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-400">
+                A receber
+              </p>
+              <p className="mt-1 truncate text-2xl font-bold tabular-nums text-sky-700 dark:text-sky-400">
+                {formatarReais(dados.totalReceber)}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {dados.clientesReceber} cliente{dados.clientesReceber === 1 ? "" : "s"} ·{" "}
+                {dados.receber.length} condiç{dados.receber.length === 1 ? "ão" : "ões"}
+              </p>
+            </div>
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-sky-50 text-sky-600 dark:bg-sky-950/60 dark:text-sky-400">
+              <Receipt className="h-4 w-4" />
             </span>
           </CardContent>
         </Card>
