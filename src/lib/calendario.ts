@@ -57,9 +57,27 @@ export function feriadosEstaduaisSP(ano: number): string[] {
   return [`${ano}-07-09`];
 }
 
-/** feriados considerados na operação: nacionais + estaduais de SP */
+/** feriados/recessos definidos pela operação, além dos nacionais e estaduais */
+const FERIADOS_OPERACIONAIS: Record<number, string[]> = {
+  2026: [
+    "2026-12-24", // véspera de Natal (recesso da operação)
+    "2026-12-30", // recesso de fim de ano
+    "2026-12-31", // recesso de fim de ano
+  ],
+};
+
+/**
+ * Meses com o total de dias úteis fechado pela operação.
+ * Dezembro/2026: total fechado em 18 dias úteis pela operação, com o recesso
+ * de fim de ano (24, 25, 30 e 31 considerados feriado).
+ */
+const DIAS_UTEIS_FECHADOS: Record<string, number> = {
+  "2026-12": 18,
+};
+
+/** feriados considerados na operação: nacionais + estaduais de SP + recessos */
 export function feriadosDaOperacao(ano: number): string[] {
-  return [...feriadosNacionais(ano), ...feriadosEstaduaisSP(ano)];
+  return [...feriadosNacionais(ano), ...feriadosEstaduaisSP(ano), ...(FERIADOS_OPERACIONAIS[ano] ?? [])];
 }
 
 /**
@@ -88,10 +106,12 @@ export function diasUteisNoMes(
     if (feriados.has(iso(data))) continue;
     total += 1;
   }
-  return total;
+  const chaveMes = `${ano}-${String(numeroMes).padStart(2, "0")}`;
+  const fechado = DIAS_UTEIS_FECHADOS[chaveMes];
+  return fechado != null ? Math.min(total, fechado) : total;
 }
 
-/** feriados (nacionais e estaduais de SP) que caíram em dia útil no mês */
+/** feriados (nacionais, estaduais de SP e recessos) que caíram em dia útil no mês */
 export function feriadosNoMes(mes: string): string[] {
   const [ano, numeroMes] = mes.slice(0, 7).split("-").map(Number);
   if (!ano || !numeroMes) return [];
@@ -121,5 +141,8 @@ export function diasUteisNoPeriodo(inicio: string, fim: string): number {
     if (diaSemana >= 1 && diaSemana <= 5 && !feriados.has(iso(cursor))) total += 1;
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
+  const chaveInicio = inicio.slice(0, 7);
+  const fechado = DIAS_UTEIS_FECHADOS[chaveInicio];
+  if (fechado != null && fim.slice(0, 7) === chaveInicio) return Math.min(total, fechado);
   return total;
 }
