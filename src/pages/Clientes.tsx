@@ -1131,10 +1131,7 @@ export default function Clientes() {
         client={editing}
         segmentOptions={SEGMENTOS_LOGISTICOS}
         onClose={() => setEditing(null)}
-        onSave={(patch) => {
-          if (editing) updateClient(editing.id, patch);
-          setEditing(null);
-        }}
+        onSave={(patch) => (editing ? updateClient(editing.id, patch) : Promise.resolve(false))}
       />
 
       <ClientHistoryDialog
@@ -1190,7 +1187,7 @@ function EditClientDialog({
   client: Client | null;
   segmentOptions: string[];
   onClose: () => void;
-  onSave: (patch: Partial<Client>) => void;
+  onSave: (patch: Partial<Client>) => Promise<boolean>;
 }) {
   const {
     state,
@@ -1229,6 +1226,7 @@ function EditClientDialog({
   const [localColeta, setLocalColeta] = useState(client?.localColeta ?? "");
   const [previa, setPrevia] = useState<ContratoMontado | null>(null);
   const [baixando, setBaixando] = useState(false);
+  const [salvando, setSalvando] = useState(false);
 
   // condições de pagamento (editáveis junto com o cadastro)
   type PagamentoDraft = {
@@ -1370,70 +1368,77 @@ function EditClientDialog({
 
   /** salva o cadastro + as condições de pagamento (só o que mudou) */
   const salvar = async () => {
-    for (const id of removidos) deleteClientPayment(id);
-    const originais = new Map(state.payments.map((p) => [p.id, p]));
-    for (const p of pagamentos) {
-      const antes = originais.get(p.id);
-      const vazio =
-        !p.valor.trim() &&
-        !p.servico.trim() &&
-        !p.modalidade.trim() &&
-        !p.maquina.trim() &&
-        !p.base &&
-        !p.valorUnitario.trim() &&
-        !p.condicao &&
-        !p.quantidadeAntecipada.trim() &&
-        !p.boletoEmissao;
-      if (!antes && vazio) continue;
-      const valorUnitarioNum = parseValorUnitario(p.valorUnitario);
-      const quantidadeAntecipadaNum = parseValorUnitario(p.quantidadeAntecipada);
-      const mudou =
-        !antes ||
-        (antes.valor ?? "") !== p.valor ||
-        (antes.servico ?? "") !== p.servico ||
-        (antes.modalidade ?? "") !== p.modalidade ||
-        (antes.maquina ?? "") !== p.maquina ||
-        (antes.base ?? null) !== (p.base || null) ||
-        (antes.valorUnitario ?? null) !== valorUnitarioNum ||
-        (antes.direcao ?? "pagar") !== p.direcao ||
-        (antes.condicao ?? null) !== (p.condicao || null) ||
-        (antes.quantidadeAntecipada ?? null) !==
-          (p.condicao === "antecipacao" ? quantidadeAntecipadaNum : null) ||
-        (antes.boletoEmissao ?? null) !== (p.direcao === "receber" ? p.boletoEmissao || null : null);
-      if (!mudou) continue;
-      await saveClientPayment({
-        id: p.id,
-        clientId: client.id,
-        label: antes?.label ?? null,
-        valor: p.valor,
-        servico: p.servico || null,
-        modalidade: p.modalidade || null,
-        maquina: p.maquina || null,
-        base: p.base || null,
-        valorUnitario: valorUnitarioNum,
-        direcao: p.direcao,
-        condicao: p.condicao || null,
-        quantidadeAntecipada:
-          p.condicao === "antecipacao" ? quantidadeAntecipadaNum : null,
-        boletoEmissao: p.direcao === "receber" ? p.boletoEmissao || null : null,
+    if (salvando) return;
+    setSalvando(true);
+    try {
+      for (const id of removidos) deleteClientPayment(id);
+      const originais = new Map(state.payments.map((p) => [p.id, p]));
+      for (const p of pagamentos) {
+        const antes = originais.get(p.id);
+        const vazio =
+          !p.valor.trim() &&
+          !p.servico.trim() &&
+          !p.modalidade.trim() &&
+          !p.maquina.trim() &&
+          !p.base &&
+          !p.valorUnitario.trim() &&
+          !p.condicao &&
+          !p.quantidadeAntecipada.trim() &&
+          !p.boletoEmissao;
+        if (!antes && vazio) continue;
+        const valorUnitarioNum = parseValorUnitario(p.valorUnitario);
+        const quantidadeAntecipadaNum = parseValorUnitario(p.quantidadeAntecipada);
+        const mudou =
+          !antes ||
+          (antes.valor ?? "") !== p.valor ||
+          (antes.servico ?? "") !== p.servico ||
+          (antes.modalidade ?? "") !== p.modalidade ||
+          (antes.maquina ?? "") !== p.maquina ||
+          (antes.base ?? null) !== (p.base || null) ||
+          (antes.valorUnitario ?? null) !== valorUnitarioNum ||
+          (antes.direcao ?? "pagar") !== p.direcao ||
+          (antes.condicao ?? null) !== (p.condicao || null) ||
+          (antes.quantidadeAntecipada ?? null) !==
+            (p.condicao === "antecipacao" ? quantidadeAntecipadaNum : null) ||
+          (antes.boletoEmissao ?? null) !== (p.direcao === "receber" ? p.boletoEmissao || null : null);
+        if (!mudou) continue;
+        await saveClientPayment({
+          id: p.id,
+          clientId: client.id,
+          label: antes?.label ?? null,
+          valor: p.valor,
+          servico: p.servico || null,
+          modalidade: p.modalidade || null,
+          maquina: p.maquina || null,
+          base: p.base || null,
+          valorUnitario: valorUnitarioNum,
+          direcao: p.direcao,
+          condicao: p.condicao || null,
+          quantidadeAntecipada:
+            p.condicao === "antecipacao" ? quantidadeAntecipadaNum : null,
+          boletoEmissao: p.direcao === "receber" ? p.boletoEmissao || null : null,
+        });
+      }
+      const salvou = await onSave({
+        name,
+        address,
+        city,
+        segment,
+        segmentoComercial: segmentoComercial.trim() || null,
+        visitaAgendada: visitaAgendada || null,
+        contato: contato.trim() || null,
+        active,
+        isProspecao: isProsp,
+        lat,
+        lng,
+        geocodeStatus: lat != null ? "ok" : client.geocodeStatus,
+        // contrato: número, CNPJ, equipamento, valores e local da coleta
+        ...dadosContrato(),
       });
+      if (salvou) onClose();
+    } finally {
+      setSalvando(false);
     }
-    onSave({
-      name,
-      address,
-      city,
-      segment,
-      segmentoComercial: segmentoComercial.trim() || null,
-      visitaAgendada: visitaAgendada || null,
-      contato: contato.trim() || null,
-      active,
-      isProspecao: isProsp,
-      lat,
-      lng,
-      geocodeStatus: lat != null ? "ok" : client.geocodeStatus,
-      // contrato: número, CNPJ, equipamento, valores e local da coleta
-      ...dadosContrato(),
-    });
   };
 
   /** dados do contrato como estão no formulário (gravados ao gerar e ao salvar) */
@@ -2036,10 +2041,18 @@ function EditClientDialog({
           </div>
         </div>
         <DialogFooter>
-          <Button variant="outline" onClick={onClose}>
+          <Button variant="outline" onClick={onClose} disabled={salvando}>
             Cancelar
           </Button>
-          <Button onClick={salvar}>Salvar</Button>
+          <Button onClick={() => void salvar()} disabled={salvando}>
+            {salvando ? (
+              <>
+                <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Salvando…
+              </>
+            ) : (
+              "Salvar"
+            )}
+          </Button>
         </DialogFooter>
       </DialogContent>
     </Dialog>

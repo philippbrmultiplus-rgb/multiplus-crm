@@ -1,0 +1,28 @@
+drop policy if exists csh_insert on public.client_segment_history;
+create policy csh_insert on public.client_segment_history
+  for insert with check (is_liberado_editar_clientes());
+
+drop policy if exists csh_update on public.client_segment_history;
+create policy csh_update on public.client_segment_history
+  for update using (is_liberado_editar_clientes()) with check (is_liberado_editar_clientes());
+
+drop policy if exists csh_delete on public.client_segment_history;
+create policy csh_delete on public.client_segment_history
+  for delete using (is_liberado_editar_clientes());
+
+-- corrige as trocas de segmento que ficaram só no cadastro (a vigência não gravou):
+-- passa a valer a partir do dia em que o cadastro foi alterado
+insert into public.client_segment_history (client_id, segment, from_date)
+select c.id, c.segment, (c.updated_at at time zone 'America/Sao_Paulo')::date
+from public.clients c
+where c.segment is not null
+  and c.segment <> ''
+  and exists (select 1 from public.client_segment_history h where h.client_id = c.id)
+  and c.segment is distinct from (
+    select h.segment
+    from public.client_segment_history h
+    where h.client_id = c.id
+    order by h.from_date desc
+    limit 1
+  )
+on conflict (client_id, from_date) do update set segment = excluded.segment;

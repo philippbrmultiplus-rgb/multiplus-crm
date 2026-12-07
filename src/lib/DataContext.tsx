@@ -910,7 +910,7 @@ interface DataContextValue {
   exportData: () => string;
   importData: (json: string) => string | null;
   geocodeAll: (onProgress: (done: number, total: number, current: string) => void) => Promise<{ ok: number; failed: number }>;
-  updateClient: (id: string, patch: Partial<Client>) => void;
+  updateClient: (id: string, patch: Partial<Client>) => Promise<boolean>;
   createClient: (c: Client) => void;
   deleteClient: (id: string) => void;
   loadClientColetas: (
@@ -2181,143 +2181,156 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const updateClient = useCallback(
-    (id: string, patch: Partial<Client>) => {
+    async (id: string, patch: Partial<Client>): Promise<boolean> => {
       const antes = state.clients.find((c) => c.id === id) ?? null;
-      // troca de segmento: o novo passa a valer a partir de hoje; os volumes
-      // lançados antes continuam no segmento antigo (histórico de vigência)
+      if (!uidRef.current) {
+        toast.error("Faça login para salvar alterações.");
+        return false;
+      }
+      // grava no banco antes de mexer na tela: quando o banco recusa (sem liberação),
+      // a alteração não fica apenas na tela e o aviso aparece na hora
+      const { data, error } = await supabase
+        .from("clients")
+        .update(clientPatchToRow(patch))
+        .eq("id", id)
+        .select("id");
+
+      if (error || !data || data.length === 0) {
+        console.error("salvar alteração do cliente:", error?.message ?? "nenhuma linha atualizada");
+        toast.error("A alteração do cliente não foi salva", {
+          description: error
+            ? error.message
+            : "O banco não liberou a gravação. Peça ao coordenador a liberação para editar clientes.",
+        });
+        return false;
+      }
+
+      // troca de segmento: o novo passa a valer a partir de hoje; os volumes lançados
+      // antes continuam no segmento antigo (histórico de vigência dos relatórios)
       if (patch.segment !== undefined && antes && patch.segment !== antes.segment) {
         const hoje = toLocalDateKey(new Date().toISOString());
-        const registro: SegmentoHistorico = {
-          clientId: id,
-          segment: patch.segment,
-          from: hoje,
-        };
         const tinhaHistorico = state.segmentHistory.some((h) => h.clientId === id);
         const anteriores: SegmentoHistorico[] = tinhaHistorico
           ? []
           : [{ clientId: id, segment: antes.segment ?? "", from: "1900-01-01" }];
-        setAppState((prev) => ({
-          ...prev,
-          segmentHistory: [
-            ...prev.segmentHistory.filter(
-              (h) => !(h.clientId === id && (h.from === hoje || anteriores.some((a) => a.from === h.from))),
-            ),
-            ...anteriores,
-            registro,
-          ],
-        }));
-        void (async () => {
-          if (anteriores.length > 0) {
-            const { error } = await supabase
-              .from("client_segment_history")
-              .upsert(
-                {
-                  client_id: id,
-                  segment: antes.segment ?? "",
-                  from_date: anteriores[0].from,
-                },
-                { onConflict: "client_id,from_date" },
-              );
-            if (error) console.warn("histórico de segmento (anterior):", error.message);
-          }
-        })();
-        void (async () => {
-          const { error } = await supabase
+        let erroHistorico: string | null = null;
+        if (anteriores.length > 0) {
+          const { error: hErr } = await supabase
+            .from("client_segment_history")
+            .upsert(
+              { client_id: id, segment: antes.segment ?? "", from_date: anteriores[0].from },
+              { onConflict: "client_id,from_date" },
+            );
+          if (hErr) erroHistorico = hErr.message;
+        }
+        if (!erroHistorico) {
+          const { error: hErr } = await supabase
             .from("client_segment_history")
             .upsert(
               { client_id: id, segment: patch.segment, from_date: hoje },
               { onConflict: "client_id,from_date" },
             );
-          if (error) console.warn("histórico de segmento:", error.message);
-        })();
+          if (hErr) erroHistorico = hErr.message;
+        }
+        if (erroHistorico) {
+          console.error("histórico de segmento:", erroHistorico);
+          toast.error("Segmento salvo, mas o histórico de vigência não foi registrado", {
+            description: `${erroHistorico} — os relatórios podem continuar mostrando o segmento anterior.`,
+          });
+        } else {
+          setAppState((prev) => ({
+            ...prev,
+            segmentHistory: [
+              ...prev.segmentHistory.filter(
+                (h) =>
+                  !(
+                    h.clientId === id &&
+                    (h.from === hoje || anteriores.some((a) => a.from === h.from))
+                  ),
+              ),
+              ...anteriores,
+              { clientId: id, segment: patch.segment as string, from: hoje },
+            ],
+          }));
+        }
       }
+
       setAppState((prev) => ({
         ...prev,
         clients: prev.clients.map((c) => (c.id === id ? { ...c, ...patch } : c)),
       }));
-      if (!uidRef.current) {
-        toast.error("Faça login para salvar alterações.");
-        return;
+
+      // registra a data da troca/coleta informada no histórico do cliente
+      if (patch.lastCollectAt) {
+        const { error: cErr } = await supabase
+          .from("coletas")
+          .upsert(
+            { client_id: id, collect_date: patch.lastCollectAt },
+            { onConflict: "client_id,collect_date" },
+          );
+        if (cErr) console.warn("histórico de coleta:", cErr.message);
       }
-      // UPDATE parcial: grava só os campos alterados (não sobrescreve os demais)
-      void (async () => {
-        const { error } = await supabase
-          .from("clients")
-          .update(clientPatchToRow(patch))
-          .eq("id", id);
-        if (error) {
-          console.error("salvar alteração do cliente:", error.message);
-          toast.error("Não foi possível salvar a alteração do cliente", {
-            description: `${error.message} — verifique se você está logado como coordenador.`,
-          });
-          return;
-        }
-        // registra a data da troca/coleta informada no histórico do cliente
-        if (patch.lastCollectAt) {
-          const { error: cErr } = await supabase
-            .from("coletas")
-            .upsert(
-              { client_id: id, collect_date: patch.lastCollectAt },
-              { onConflict: "client_id,collect_date" },
-            );
-          if (cErr) console.warn("histórico de coleta:", cErr.message);
-        }
 
-        // endereço/cidade mudaram? localiza no mapa para a distância da base ficar correta
-        const enderecoMudou =
-          (patch.address != null && patch.address.trim() !== (antes?.address ?? "").trim()) ||
-          (patch.city != null && patch.city.trim() !== (antes?.city ?? "").trim());
-        // se o usuário posicionou o pino no mapa, respeita a posição dele
-        const posicaoManual =
-          patch.lat != null &&
-          patch.lng != null &&
-          (patch.lat !== (antes?.lat ?? null) || patch.lng !== (antes?.lng ?? null));
-        if (!enderecoMudou || posicaoManual) return;
+      // endereço/cidade mudaram? localiza no mapa para a distância da base ficar correta
+      const enderecoMudou =
+        (patch.address != null && patch.address.trim() !== (antes?.address ?? "").trim()) ||
+        (patch.city != null && patch.city.trim() !== (antes?.city ?? "").trim());
+      // se o usuário posicionou o pino no mapa, respeita a posição dele
+      const posicaoManual =
+        patch.lat != null &&
+        patch.lng != null &&
+        (patch.lat !== (antes?.lat ?? null) || patch.lng !== (antes?.lng ?? null));
+      if (enderecoMudou && !posicaoManual) {
+        void (async () => {
+          const endereco = [
+            patch.address ?? antes?.address ?? "",
+            patch.city ?? antes?.city ?? "",
+            antes?.state ?? "SP",
+            "Brasil",
+          ]
+            .map((p) => p.trim())
+            .filter(Boolean)
+            .join(", ");
+          const aviso = toast.loading("Localizando o novo endereço no mapa…");
+          const pos = await geocodificarEndereco(endereco);
+          if (!pos) {
+            toast.warning("Endereço salvo, mas não consegui localizá-lo no mapa.", {
+              id: aviso,
+              description: "Confira o endereço ou marque a posição no mapa do cadastro.",
+            });
+            return;
+          }
+          const { error: gErr } = await supabase
+            .from("clients")
+            .update({
+              lat: pos.lat,
+              lng: pos.lng,
+              geocode_status: "ok",
+              geo_aproximado: false,
+              updated_at: new Date().toISOString(),
+            })
+            .eq("id", id);
+          if (gErr) {
+            console.warn("geocodificar cliente:", gErr.message);
+            toast.error("Não foi possível salvar a coordenada do novo endereço", {
+              id: aviso,
+              description: gErr.message,
+            });
+            return;
+          }
+          setAppState((prev) => ({
+            ...prev,
+            clients: prev.clients.map((c) =>
+              c.id === id
+                ? { ...c, lat: pos.lat, lng: pos.lng, geocodeStatus: "ok", geoAproximado: false }
+                : c,
+            ),
+          }));
+          toast.success("Endereço localizado no mapa — distância da base atualizada.", { id: aviso });
+        })();
+      }
 
-        const endereco = [
-          patch.address ?? antes?.address ?? "",
-          patch.city ?? antes?.city ?? "",
-          antes?.state ?? "SP",
-          "Brasil",
-        ]
-          .map((p) => p.trim())
-          .filter(Boolean)
-          .join(", ");
-        const aviso = toast.loading("Localizando o novo endereço no mapa…");
-        const pos = await geocodificarEndereco(endereco);
-        if (!pos) {
-          toast.warning("Endereço salvo, mas não consegui localizá-lo no mapa.", {
-            id: aviso,
-            description: "Confira o endereço ou marque a posição no mapa do cadastro.",
-          });
-          return;
-        }
-        const { error: gErr } = await supabase
-          .from("clients")
-          .update({
-            lat: pos.lat,
-            lng: pos.lng,
-            geocode_status: "ok",
-            geo_aproximado: false,
-            updated_at: new Date().toISOString(),
-          })
-          .eq("id", id);
-        if (gErr) {
-          console.warn("geocodificar cliente:", gErr.message);
-          toast.error("Não foi possível salvar a coordenada do novo endereço", {
-            id: aviso,
-            description: gErr.message,
-          });
-          return;
-        }
-        setAppState((prev) => ({
-          ...prev,
-          clients: prev.clients.map((c) =>
-            c.id === id ? { ...c, lat: pos.lat, lng: pos.lng, geocodeStatus: "ok", geoAproximado: false } : c,
-          ),
-        }));
-        toast.success("Endereço localizado no mapa — distância da base atualizada.", { id: aviso });
-      })();
+      return true;
     },
     [setAppState, state.clients, state.segmentHistory],
   );
