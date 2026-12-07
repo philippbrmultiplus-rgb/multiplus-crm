@@ -8,6 +8,7 @@ import { formatDateBR } from "./geo";
 import { BASE_LAT, BASE_LNG, roadKm, toLocalDateKey } from "./geo";
 import type { AppState, CacambasTipo, Client, MonthlyVolume, SegmentoHistorico } from "./types";
 import { indexarSegmentoHistorico, segmentoNoMes } from "./segmentoHistorico";
+import { volumesComExcecoes } from "./segmentoExcecoes";
 
 export const NOMES_MES = [
   "Janeiro",
@@ -284,6 +285,8 @@ interface Linha {
   cidade: string;
   segmento: string;
   comercial: string;
+  /** linha criada por uma coleta que entrou em outro segmento (não é cliente novo) */
+  excecao?: boolean;
   valores: Map<string, number>;
 }
 
@@ -291,18 +294,22 @@ function montarLinhas(
   volumes: MonthlyVolume[],
   clients: Client[],
   segmentHistory: SegmentoHistorico[] = [],
+  segmentoExcecoes: AppState["segmentoExcecoes"] = [],
 ): Linha[] {
   const porCliente = new Map<string, Client>();
   for (const c of clients) porCliente.set(c.id, c);
 
   const indiceSegmentos = indexarSegmentoHistorico(segmentHistory);
+  const comExcecao = volumesComExcecoes(volumes, segmentoExcecoes);
 
   const mapa = new Map<string, Linha>();
-  for (const v of volumes) {
+  for (const v of comExcecao) {
     const cliente = v.clientId ? porCliente.get(v.clientId) : undefined;
-    const segmentoDoCliente = v.clientId
-      ? segmentoNoMes(indiceSegmentos, v.clientId, v.month, cliente?.segment ?? "")
-      : "";
+    const segmentoDoCliente = v.segmento
+      ? v.segmento
+      : v.clientId
+        ? segmentoNoMes(indiceSegmentos, v.clientId, v.month, cliente?.segment ?? "")
+        : "";
     const chave = v.clientId
       ? `${v.clientId}|${segmentoDoCliente}`
       : `sem:${v.label ?? v.id}`;
@@ -314,6 +321,7 @@ function montarLinhas(
         cidade: cliente?.city ?? "",
         segmento: normalizarSegmento(segmentoDoCliente),
         comercial: cliente?.segmentoComercial?.trim() || "Sem segmento",
+        excecao: Boolean(v.segmento),
         valores: new Map(),
       };
       mapa.set(chave, linha);
@@ -367,7 +375,12 @@ export function construirApresentacao(state: AppState, mes: string): Apresentaca
   const mesesBase = [...anteriores, alvo];
   const parcial = alvo.slice(0, 7) === mesAtual;
 
-  const linhas = montarLinhas(state.volumes, state.clients, state.segmentHistory ?? []);
+  const linhas = montarLinhas(
+    state.volumes,
+    state.clients,
+    state.segmentHistory ?? [],
+    state.segmentoExcecoes ?? [],
+  );
   const totalDoMes = (m: string) => linhas.reduce((acc, l) => acc + (l.valores.get(m) ?? 0), 0);
 
   const total = totalDoMes(alvo);
@@ -513,6 +526,7 @@ export function construirApresentacao(state: AppState, mes: string): Apresentaca
 
   const novos: ClienteVolume[] = linhas
     .filter((l) => {
+      if (l.excecao) return false;
       const primeiro = [...l.valores.keys()].sort()[0];
       return primeiro === alvo && (l.valores.get(alvo) ?? 0) > 0;
     })

@@ -1,0 +1,4 @@
+update public.coletas
+set note = 'Entrada no porta a porta (1,5 m³) — conta no segmento Porta a Porta nas metas por segmento'
+where client_id = 'cli-195'
+  and collect_date = '2026-11-05';

@@ -22,6 +22,7 @@ import {
 import { useData } from "@/lib/DataContext";
 import { normalizarSegmento } from "@/lib/apresentacao";
 import { indexarSegmentoHistorico, segmentoNoMes } from "@/lib/segmentoHistorico";
+import { volumesComExcecoes } from "@/lib/segmentoExcecoes";
 import { diasUteisNoMes, feriadosNoMes } from "@/lib/calendario";
 import { formatDateBR, formatM3, mesLabel, toLocalDateKey } from "@/lib/geo";
 import { useIsMobile } from "@/hooks/use-mobile";
@@ -93,11 +94,15 @@ export default function ComparativoMensal() {
   // Cliente que trocou de segmento aparece uma vez por segmento, cada um com os seus meses.
   const linhas = useMemo<Linha[]>(() => {
     const mapa = new Map<string, Omit<Linha, "total">>();
-    for (const v of volumes) {
+    // coletas que entraram em outro segmento contam no segmento informado
+    const volumesDoRelatorio = volumesComExcecoes(volumes, state.segmentoExcecoes ?? []);
+    for (const v of volumesDoRelatorio) {
       const cliente = v.clientId ? clients.find((c) => c.id === v.clientId) : undefined;
-      const segmentoDoCliente = v.clientId
-        ? segmentoNoMes(indiceSegmentos, v.clientId, v.month, cliente?.segment ?? "")
-        : "";
+      const segmentoDoCliente = v.segmento
+        ? v.segmento
+        : v.clientId
+          ? segmentoNoMes(indiceSegmentos, v.clientId, v.month, cliente?.segment ?? "")
+          : "";
       const key = v.clientId ? `${v.clientId}|${segmentoDoCliente}` : `sem:${v.label ?? v.id}`;
       const linha =
         mapa.get(key) ??
@@ -128,7 +133,7 @@ export default function ComparativoMensal() {
         queda: mesDe && mesPara ? (l.valores[mesDe] ?? 0) - (l.valores[mesPara] ?? 0) : 0,
       };
     });
-  }, [volumes, clients, meses, mesDe, mesPara, indiceSegmentos]);
+  }, [volumes, clients, meses, mesDe, mesPara, indiceSegmentos, state.segmentoExcecoes]);
 
   const totalGeral = useMemo(() => linhas.reduce((acc, l) => acc + l.total, 0), [linhas]);
   const totalPorMes = useMemo(() => {

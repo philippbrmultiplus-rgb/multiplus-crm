@@ -1,0 +1,8 @@
+alter table public.coletas add column if not exists segmento text;
+
+comment on column public.coletas.segmento is 'Segmento em que esta coleta entra nas metas por segmento, quando difere do segmento do cadastro.';
+
+update public.coletas
+set segmento = 'Porta a Porta'
+where client_id = 'cli-195'
+  and collect_date = '2026-11-05';

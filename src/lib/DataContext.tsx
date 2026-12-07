@@ -36,6 +36,7 @@ import type {
   Atividade,
   AtividadeStatus,
   SegmentoHistorico,
+  SegmentoExcecao,
   Tier,
   Visit,
   VisitStatus,
@@ -456,6 +457,7 @@ function emptyState(): AppState {
     faturamento: [],
     cadence: [],
     segmentHistory: [],
+    segmentoExcecoes: [],
     internalProspects: [],
     internalProspectNotes: [],
     clientProspectNotes: [],
@@ -1320,6 +1322,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       clientProspectNotesRes,
       clientNotesRes,
       segmentHistoryRes,
+      segmentoExcecoesRes,
       permissoesRes,
     ] = await Promise.all([
       supabase.from("clients").select("*").order("name"),
@@ -1341,6 +1344,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
       supabase.from("client_prospect_notes").select("*").order("created_at"),
       supabase.from("client_notes").select("*").order("created_at", { ascending: false }),
       supabase.from("client_segment_history").select("client_id, segment, from_date"),
+      supabase
+        .from("coletas")
+        .select("client_id, collect_date, volume_m3, toneladas, segmento")
+        .not("segmento", "is", null),
       supabase.from("user_permissoes").select("*"),
     ]);
 
@@ -1406,6 +1413,22 @@ export function DataProvider({ children }: { children: ReactNode }) {
       (permissoesRes.data ?? []).map((r) => permissaoFromRow(r as unknown as Record<string, any>)),
     );
 
+    if (segmentoExcecoesRes.error) {
+      console.warn("exceções de segmento:", segmentoExcecoesRes.error.message);
+    }
+    const segmentoExcecoes: SegmentoExcecao[] = (segmentoExcecoesRes.data ?? [])
+      .map((r) => {
+        const row = r as unknown as Record<string, any>;
+        return {
+          clientId: String(row.client_id ?? ""),
+          month: `${String(row.collect_date ?? "").slice(0, 7)}-01`,
+          segment: String(row.segmento ?? ""),
+          volumeM3: Number(row.volume_m3 ?? 0),
+          toneladas: Number(row.toneladas ?? 0),
+        };
+      })
+      .filter((e) => e.clientId && e.segment && e.month.slice(0, 7) !== "-01");
+
     setAppState((prev) => ({
       ...prev,
       sessionRole: roleName,
@@ -1424,6 +1447,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       faturamento,
       cadence,
       segmentHistory,
+      segmentoExcecoes,
       internalProspects,
       internalProspectNotes,
       clientProspectNotes,

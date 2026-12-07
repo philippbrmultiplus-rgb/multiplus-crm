@@ -3969,6 +3969,7 @@ export type Database = {
           created_by: string | null
           id: string
           note: string | null
+          segmento: string | null
           toneladas: number | null
           trocas: number
           volume_m3: number | null
@@ -3980,6 +3981,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           note?: string | null
+          segmento?: string | null
           toneladas?: number | null
           trocas?: number
           volume_m3?: number | null
@@ -3991,6 +3993,7 @@ export type Database = {
           created_by?: string | null
           id?: string
           note?: string | null
+          segmento?: string | null
           toneladas?: number | null
           trocas?: number
           volume_m3?: number | null

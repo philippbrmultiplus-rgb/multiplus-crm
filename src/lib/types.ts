@@ -252,6 +252,21 @@ export interface MonthlyVolume {
   volumeM3: number;
   /** peso em toneladas, quando a planilha informa */
   toneladas?: number | null;
+  /** segmento em que este volume entra nas metas por segmento (exceção de uma coleta) */
+  segmento?: string | null;
+}
+
+/**
+ * Exceção de segmento em uma coleta: o cliente continua no segmento do cadastro, mas
+ * aquela entrada conta no segmento informado nas metas por segmento.
+ */
+export interface SegmentoExcecao {
+  clientId: string;
+  /** mês da coleta (yyyy-mm-01) */
+  month: string;
+  segment: string;
+  volumeM3: number;
+  toneladas: number;
 }
 
 /** como o valor pago ao cliente é medido */
@@ -470,6 +485,8 @@ export interface AppState {
   cadence: ClientCadence[];
   /** histórico de segmento logístico por cliente (mudanças passam a valer na data) */
   segmentHistory: SegmentoHistorico[];
+  /** coletas que entram em outro segmento nas metas por segmento */
+  segmentoExcecoes: SegmentoExcecao[];
   internalProspects: InternalProspect[];
   internalProspectNotes: InternalProspectNote[];
   clientProspectNotes: ClientProspectNote[];

@@ -119,7 +119,7 @@ export default function MetaDiaria() {
     setCarregando(true);
     const { data, error } = await supabase
       .from("coletas")
-      .select("client_id, collect_date, volume_m3, toneladas")
+      .select("client_id, collect_date, volume_m3, toneladas, segmento")
       .gte("collect_date", inicio)
       .lte("collect_date", fim);
     if (error) {
@@ -136,12 +136,10 @@ export default function MetaDiaria() {
       if (!dia) continue;
       toneladas[dia] = (toneladas[dia] ?? 0) + (Number(row.toneladas) || 0);
       const clientId = String(row.client_id ?? "");
-      const segmentoNaColeta = segmentoNaData(
-        indiceSegmentos,
-        clientId,
-        dia,
-        segmentoPorCliente.get(clientId) ?? "",
-      );
+      // coleta feita em outro segmento (exceção) conta no segmento informado
+      const segmentoNaColeta = row.segmento
+        ? String(row.segmento)
+        : segmentoNaData(indiceSegmentos, clientId, dia, segmentoPorCliente.get(clientId) ?? "");
       const grupo = grupoDoSegmento(segmentoNaColeta);
       if (!grupo) continue;
       const valores = acumulado[dia] ?? vazio();
