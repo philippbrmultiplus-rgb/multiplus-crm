@@ -74,6 +74,8 @@ export interface Client {
   /** "Caçamba Roll On - 26m³", "Caçamba Poli - 5m³"… */
   equipamento?: string | null;
   equipamentosQtd?: number | null;
+  /** quantidade de caçambas instaladas no cliente (0 = não informado) */
+  cacambasQtd?: number | null;
   trocasMinimas?: number | null;
   /** valor por troca, como sai no contrato (ex.: "R$ 300,00") */
   valorTroca?: string | null;

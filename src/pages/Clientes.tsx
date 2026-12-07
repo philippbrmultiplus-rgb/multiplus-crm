@@ -21,6 +21,7 @@ import {
   RotateCcw,
   Search,
   Trash2,
+  Truck,
   Wallet,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -580,6 +581,7 @@ export default function Clientes() {
     const rows = filtered.map((c) => ({
       Nome: c.name,
       Segmento: c.segment || "",
+      "Caçambas": c.cacambasQtd ?? 0,
       "Segmento comercial": c.segmentoComercial ?? "",
       "Valor pago": pagamentoDe(c.id)
         .map((p) => p.valor)
@@ -874,6 +876,12 @@ export default function Clientes() {
                   <span className="block truncate">{c.segment || "—"}</span>
                 </div>
                 <div className="min-w-0">
+                  <span className="block text-[11px] text-muted-foreground">Caçambas</span>
+                  <span className="block tabular-nums">
+                    {(c.cacambasQtd ?? 0) > 0 ? c.cacambasQtd : "0"}
+                  </span>
+                </div>
+                <div className="min-w-0">
                   <span className="block text-[11px] text-muted-foreground">Segmento comercial</span>
                   <span className="block truncate">{c.segmentoComercial || "—"}</span>
                 </div>
@@ -943,15 +951,16 @@ export default function Clientes() {
         <div className="card-soft overflow-x-auto">
           <Table className="table-fixed [&_th]:px-2 [&_th]:py-1.5 [&_td]:px-2 [&_td]:py-1.5 [&_thead_tr]:bg-[#4169e1] [&_thead_th]:font-semibold [&_thead_th]:text-white">
             <colgroup>
+              <col className="w-[17%]" />
+              <col className="w-[7%]" />
+              <col className="w-[9%]" />
+              <col className="w-[10%]" />
+              <col className="w-[7%]" />
+              <col className="w-[5%]" />
               <col className="w-[18%]" />
               <col className="w-[8%]" />
-              <col className="w-[10%]" />
-              <col className="w-[11%]" />
-              <col className="w-[6%]" />
-              <col className="w-[19%]" />
-              <col className="w-[9%]" />
-              <col className="w-[8%]" />
-              <col className="w-[11%]" />
+              <col className="w-[7%]" />
+              <col className="w-[12%]" />
             </colgroup>
             <TableHeader>
               <TableRow>
@@ -959,6 +968,7 @@ export default function Clientes() {
                 <TableHead>Cidade</TableHead>
                 <TableHead>Distância da base</TableHead>
                 <TableHead>Segmento</TableHead>
+                <TableHead>Caçambas</TableHead>
                 <TableHead>Grupo</TableHead>
                 <TableHead>Últ. troca / dias</TableHead>
                 <TableHead>Últ. visita</TableHead>
@@ -999,6 +1009,13 @@ export default function Clientes() {
                       <div className="truncate text-[11px] text-muted-foreground">
                         {c.segmentoComercial}
                       </div>
+                    )}
+                  </TableCell>
+                  <TableCell className="whitespace-nowrap text-sm tabular-nums">
+                    {(c.cacambasQtd ?? 0) > 0 ? (
+                      <span className="font-medium">{c.cacambasQtd}</span>
+                    ) : (
+                      <span className="text-muted-foreground">0</span>
                     )}
                   </TableCell>
                   <TableCell>
@@ -1075,7 +1092,7 @@ export default function Clientes() {
               ))}
               {filtered.length === 0 && (
                 <TableRow>
-                  <TableCell colSpan={9} className="py-8 text-center text-muted-foreground">
+                  <TableCell colSpan={10} className="py-8 text-center text-muted-foreground">
                     Nenhum cliente encontrado com os filtros atuais.
                   </TableCell>
                 </TableRow>
@@ -1183,6 +1200,7 @@ function EditClientDialog({
   );
   const [equipamento, setEquipamento] = useState(client?.equipamento ?? EQUIPAMENTOS_CONTRATO[0]);
   const [equipamentosQtd, setEquipamentosQtd] = useState(String(client?.equipamentosQtd ?? 1));
+  const [cacambasQtd, setCacambasQtd] = useState(String(client?.cacambasQtd ?? 0));
   const [trocasMinimas, setTrocasMinimas] = useState(String(client?.trocasMinimas ?? 1));
   const [valorTroca, setValorTroca] = useState(client?.valorTroca ?? "");
   const [diaPagamento, setDiaPagamento] = useState(String(client?.diaPagamento ?? 10));
@@ -1404,6 +1422,7 @@ function EditClientDialog({
     contratoNumero: contratoNumero.trim() || null,
     equipamento,
     equipamentosQtd: Number(equipamentosQtd) || 1,
+    cacambasQtd: Math.max(0, Math.trunc(Number(cacambasQtd) || 0)),
     trocasMinimas: Number(trocasMinimas) || 0,
     valorTroca: valorTroca.trim() || null,
     diaPagamento: Number(diaPagamento) || 10,
@@ -1527,6 +1546,31 @@ function EditClientDialog({
           <div className="flex items-center gap-2 sm:col-span-2">
             <Switch checked={isProsp} onCheckedChange={setIsProsp} />
             <Label>Prospecção (novo cliente em negociação)</Label>
+          </div>
+        </div>
+        <div className="rounded-lg border p-3">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="min-w-0">
+              <Label className="flex items-center gap-1.5">
+                <Truck className="h-3.5 w-3.5 text-primary" /> Caçambas
+              </Label>
+              <p className="mt-0.5 text-[11px] text-muted-foreground">
+                Quantidade de caçambas que estão neste cliente. Aparece na lista logo após o
+                segmento logístico.
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <Input
+                type="number"
+                min={0}
+                step={1}
+                inputMode="numeric"
+                value={cacambasQtd}
+                onChange={(e) => setCacambasQtd(e.target.value.replace(/[^\d]/g, ""))}
+                className="w-24 text-right tabular-nums"
+              />
+              <span className="text-xs text-muted-foreground">caçamba(s)</span>
+            </div>
           </div>
         </div>
         <div className="space-y-2">

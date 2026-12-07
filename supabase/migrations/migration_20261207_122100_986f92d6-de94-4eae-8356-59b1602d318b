@@ -1,0 +1,10 @@
+alter table public.clients add column if not exists cacambas_qtd integer not null default 0;
+
+alter table public.clients drop constraint if exists clients_cacambas_qtd_check;
+alter table public.clients
+  add constraint clients_cacambas_qtd_check check (cacambas_qtd >= 0);
+
+update public.clients
+set cacambas_qtd = 1
+where lower(trim(segment)) in ('poli', 'rollon')
+  and cacambas_qtd <> 1;
