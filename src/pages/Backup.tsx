@@ -452,7 +452,7 @@ export default function Backup() {
                     <Badge variant="outline">{roleLabelOf(u.role)}</Badge>
                   </div>
                   <label className="flex items-center justify-between gap-3 text-sm">
-                    <span>Editar e cadastrar clientes</span>
+                    <span>Editar e cadastrar clientes (inclui condições de pagamento)</span>
                     <Switch
                       checked={ehCoordenador || !!p?.editarClientes}
                       disabled={ehCoordenador}

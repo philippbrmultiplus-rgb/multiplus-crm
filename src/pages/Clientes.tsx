@@ -1371,7 +1371,11 @@ function EditClientDialog({
     if (salvando) return;
     setSalvando(true);
     try {
-      for (const id of removidos) deleteClientPayment(id);
+      let erroPagamento = false;
+      for (const id of removidos) {
+        const erro = await deleteClientPayment(id);
+        if (erro) erroPagamento = true;
+      }
       const originais = new Map(state.payments.map((p) => [p.id, p]));
       for (const p of pagamentos) {
         const antes = originais.get(p.id);
@@ -1402,7 +1406,7 @@ function EditClientDialog({
             (p.condicao === "antecipacao" ? quantidadeAntecipadaNum : null) ||
           (antes.boletoEmissao ?? null) !== (p.direcao === "receber" ? p.boletoEmissao || null : null);
         if (!mudou) continue;
-        await saveClientPayment({
+        const erroCondicao = await saveClientPayment({
           id: p.id,
           clientId: client.id,
           label: antes?.label ?? null,
@@ -1418,6 +1422,7 @@ function EditClientDialog({
             p.condicao === "antecipacao" ? quantidadeAntecipadaNum : null,
           boletoEmissao: p.direcao === "receber" ? p.boletoEmissao || null : null,
         });
+        if (erroCondicao) erroPagamento = true;
       }
       const salvou = await onSave({
         name,
@@ -1435,7 +1440,7 @@ function EditClientDialog({
         // contrato: número, CNPJ, equipamento, valores e local da coleta
         ...dadosContrato(),
       });
-      if (salvou) onClose();
+      if (salvou && !erroPagamento) onClose();
     } finally {
       setSalvando(false);
     }

@@ -1024,7 +1024,7 @@ interface DataContextValue {
   ) => void;
   deleteActivity: (id: string) => void;
   saveClientPayment: (payment: ClientPayment) => Promise<string | null>;
-  deleteClientPayment: (id: string) => void;
+  deleteClientPayment: (id: string) => Promise<string | null>;
   addInternalProspect: (
     dados: Omit<InternalProspect, "id" | "createdAt" | "createdBy" | "createdByName">,
   ) => void;
@@ -3967,16 +3967,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   /* ---------- condições de pagamento do cliente ---------- */
 
-  /** cria ou atualiza uma condição de pagamento (coordenador) */
+  /** cria ou atualiza uma condição de pagamento (coordenador ou quem edita clientes) */
   const saveClientPayment = useCallback(
     async (payment: ClientPayment) => {
-      setAppState((prev) => ({
-        ...prev,
-        payments: prev.payments.some((p) => p.id === payment.id)
-          ? prev.payments.map((p) => (p.id === payment.id ? payment : p))
-          : [...prev.payments, payment],
-      }));
       if (!uidRef.current) return "Faça login para salvar o pagamento.";
+      // grava primeiro no banco: se o banco recusar, a tela não fica com a alteração
       const { error } = await supabase.from("client_payments").upsert({
         id: payment.id,
         client_id: payment.clientId,
@@ -3994,30 +3989,35 @@ export function DataProvider({ children }: { children: ReactNode }) {
       });
       if (error) {
         console.error("salvar pagamento:", error.message);
-        toast.error("Não foi possível salvar o pagamento", { description: error.message });
+        toast.error("Não foi possível salvar a condição de pagamento", { description: error.message });
         return error.message;
       }
-      toast.success("Pagamento atualizado.");
+      setAppState((prev) => ({
+        ...prev,
+        payments: prev.payments.some((p) => p.id === payment.id)
+          ? prev.payments.map((p) => (p.id === payment.id ? payment : p))
+          : [...prev.payments, payment],
+      }));
+      toast.success("Condição de pagamento atualizada.");
       return null;
     },
     [setAppState],
   );
 
-  /** remove uma condição de pagamento (coordenador) */
+  /** remove uma condição de pagamento (coordenador ou quem edita clientes) */
   const deleteClientPayment = useCallback(
-    (id: string) => {
-      setAppState((prev) => ({ ...prev, payments: prev.payments.filter((p) => p.id !== id) }));
-      if (!uidRef.current) return;
-      void supabase
-        .from("client_payments")
-        .delete()
-        .eq("id", id)
-        .then(({ error }) => {
-          if (error) {
-            console.error("excluir pagamento:", error.message);
-            toast.error("Não foi possível excluir o pagamento", { description: error.message });
-          }
+    async (id: string): Promise<string | null> => {
+      if (!uidRef.current) return "Faça login para excluir a condição de pagamento.";
+      const { error } = await supabase.from("client_payments").delete().eq("id", id);
+      if (error) {
+        console.error("excluir pagamento:", error.message);
+        toast.error("Não foi possível excluir a condição de pagamento", {
+          description: error.message,
         });
+        return error.message;
+      }
+      setAppState((prev) => ({ ...prev, payments: prev.payments.filter((p) => p.id !== id) }));
+      return null;
     },
     [setAppState],
   );

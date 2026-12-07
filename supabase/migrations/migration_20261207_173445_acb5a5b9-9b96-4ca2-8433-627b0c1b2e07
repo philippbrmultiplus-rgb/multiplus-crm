@@ -1,0 +1,11 @@
+drop policy if exists cp_insert on public.client_payments;
+create policy cp_insert on public.client_payments
+  for insert with check (is_liberado_editar_clientes());
+
+drop policy if exists cp_update on public.client_payments;
+create policy cp_update on public.client_payments
+  for update using (is_liberado_editar_clientes()) with check (is_liberado_editar_clientes());
+
+drop policy if exists cp_delete on public.client_payments;
+create policy cp_delete on public.client_payments
+  for delete using (is_liberado_editar_clientes());
