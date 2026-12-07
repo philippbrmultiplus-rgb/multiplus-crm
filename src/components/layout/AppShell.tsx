@@ -104,7 +104,7 @@ const NAV_ITEMS: NavItem[] = [
     to: "/pagamentos",
     label: "Pagamentos mensais",
     icon: Wallet,
-    roles: ["coordenador", "gerente"],
+    roles: ["coordenador", "vendedor", "gerente"],
   },
   { to: "/backup", label: "Dados & backup", icon: Database, roles: ["coordenador", "gerente"] },
 ];
