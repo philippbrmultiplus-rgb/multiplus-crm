@@ -553,7 +553,13 @@ function clientFromRow(r: Record<string, any>): Client {
     contratoNumero: r.contrato_numero ?? null,
     equipamento: r.equipamento ?? null,
     equipamentosQtd: r.equipamentos_qtd != null ? Number(r.equipamentos_qtd) : null,
-    cacambasQtd: r.cacambas_qtd != null ? Number(r.cacambas_qtd) : 0,
+    cacambasQtd:
+      ["poli", "rollon"].includes(String(r.segment ?? "").trim().toLowerCase()) &&
+      !(Number(r.cacambas_qtd) > 0)
+        ? 1
+        : r.cacambas_qtd != null
+          ? Number(r.cacambas_qtd)
+          : 0,
     trocasMinimas: r.trocas_minimas != null ? Number(r.trocas_minimas) : null,
     valorTroca: r.valor_troca ?? null,
     diaPagamento: r.dia_pagamento != null ? Number(r.dia_pagamento) : null,

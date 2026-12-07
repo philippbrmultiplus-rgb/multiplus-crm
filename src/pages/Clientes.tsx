@@ -122,6 +122,15 @@ const SEM_SEGMENTO_COMERCIAL = "(sem segmento comercial)";
 const SEM_CIDADE = "(sem cidade)";
 const SEM_SEGMENTO = "(sem segmento)";
 
+/** caçambas: valor gravado; Poli/Rollon exatos começam com 1 quando o dado não veio */
+function caçambasDoCliente(c: Pick<Client, "cacambasQtd" | "segment">): number {
+  const seg = (c.segment ?? "").trim().toLowerCase();
+  if (seg === "poli" || seg === "rollon") {
+    return typeof c.cacambasQtd === "number" && c.cacambasQtd > 0 ? c.cacambasQtd : 1;
+  }
+  return typeof c.cacambasQtd === "number" ? c.cacambasQtd : 0;
+}
+
 /** valores escolhidos num filtro (guardados juntos por "|"; vazio = todos) */
 function escolhidos(valor: string | null | undefined): string[] {
   if (!valor || valor === "all" || valor === "todas" || valor === "todos") return [];
@@ -581,7 +590,7 @@ export default function Clientes() {
     const rows = filtered.map((c) => ({
       Nome: c.name,
       Segmento: c.segment || "",
-      "Caçambas": c.cacambasQtd ?? 0,
+      "Caçambas": caçambasDoCliente(c),
       "Segmento comercial": c.segmentoComercial ?? "",
       "Valor pago": pagamentoDe(c.id)
         .map((p) => p.valor)
@@ -877,8 +886,14 @@ export default function Clientes() {
                 </div>
                 <div className="min-w-0">
                   <span className="block text-[11px] text-muted-foreground">Caçambas</span>
-                  <span className="block tabular-nums">
-                    {(c.cacambasQtd ?? 0) > 0 ? c.cacambasQtd : "0"}
+                  <span
+                    className={`mt-0.5 inline-flex h-6 min-w-[1.75rem] items-center justify-center rounded-full border px-2 text-sm font-semibold tabular-nums ${
+                      caçambasDoCliente(c) > 0
+                        ? "border-border bg-secondary/70 text-foreground"
+                        : "border-border/60 bg-muted/40 text-muted-foreground"
+                    }`}
+                  >
+                    {caçambasDoCliente(c)}
                   </span>
                 </div>
                 <div className="min-w-0">
@@ -1011,12 +1026,16 @@ export default function Clientes() {
                       </div>
                     )}
                   </TableCell>
-                  <TableCell className="whitespace-nowrap text-sm tabular-nums">
-                    {(c.cacambasQtd ?? 0) > 0 ? (
-                      <span className="font-medium">{c.cacambasQtd}</span>
-                    ) : (
-                      <span className="text-muted-foreground">0</span>
-                    )}
+                  <TableCell className="whitespace-nowrap">
+                    <span
+                      className={`inline-flex h-6 min-w-[1.75rem] items-center justify-center rounded-full border px-2 text-sm font-semibold tabular-nums ${
+                        caçambasDoCliente(c) > 0
+                          ? "border-border bg-secondary/70 text-foreground"
+                          : "border-border/60 bg-muted/40 text-muted-foreground"
+                      }`}
+                    >
+                      {caçambasDoCliente(c)}
+                    </span>
                   </TableCell>
                   <TableCell>
                     <TierBadge tier={c.tier} />
@@ -1200,7 +1219,9 @@ function EditClientDialog({
   );
   const [equipamento, setEquipamento] = useState(client?.equipamento ?? EQUIPAMENTOS_CONTRATO[0]);
   const [equipamentosQtd, setEquipamentosQtd] = useState(String(client?.equipamentosQtd ?? 1));
-  const [cacambasQtd, setCacambasQtd] = useState(String(client?.cacambasQtd ?? 0));
+  const [cacambasQtd, setCacambasQtd] = useState(
+    String(client ? caçambasDoCliente(client) : 0),
+  );
   const [trocasMinimas, setTrocasMinimas] = useState(String(client?.trocasMinimas ?? 1));
   const [valorTroca, setValorTroca] = useState(client?.valorTroca ?? "");
   const [diaPagamento, setDiaPagamento] = useState(String(client?.diaPagamento ?? 10));
