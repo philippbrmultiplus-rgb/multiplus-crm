@@ -1,0 +1,91 @@
+insert into public.clients (id, name, segment, segmento_comercial, address, city, state, active, total_2025, total_2026, avg_monthly, tier, freq_month, is_prospecao, lat, lng, geocode_status)
+values
+  ('cli-20261207-ecorecicle','ECO RECICLE','',null,'','', 'SP', true, 0, 0, 0, 'D', 0, false, null, null, 'pendente'),
+  ('cli-20261207-gessoalpha','GESSO ALPHA','',null,'','', 'SP', true, 0, 0, 0, 'D', 0, false, null, null, 'pendente')
+on conflict (id) do nothing;
+
+insert into public.coletas (client_id, collect_date, volume_m3, trocas, toneladas)
+values
+('cli-100','2026-12-02',26.00,1,null),
+('cli-108','2026-12-01',26.00,1,null),
+('cli-115','2026-12-03',5.00,1,null),
+('cli-12','2026-12-01',26.00,1,16.81),
+('cli-130','2026-12-03',5.00,1,null),
+('cli-136','2026-12-03',5.00,1,null),
+('cli-14','2026-12-02',52.00,2,null),
+('cli-14','2026-12-04',52.00,2,null),
+('cli-142','2026-12-01',26.00,1,null),
+('cli-144','2026-12-03',26.00,1,null),
+('cli-145','2026-12-04',5.00,1,null),
+('cli-147','2026-12-02',5.00,1,null),
+('cli-15','2026-12-03',19.50,1,null),
+('cli-151','2026-12-01',5.00,1,null),
+('cli-154','2026-12-02',5.00,1,null),
+('cli-157','2026-12-01',26.00,1,null),
+('cli-159','2026-12-03',5.00,1,null),
+('cli-160','2026-12-02',52.00,2,34.60),
+('cli-160','2026-12-04',26.00,1,20.13),
+('cli-162','2026-12-03',26.00,1,null),
+('cli-168','2026-12-04',4.00,1,null),
+('cli-172','2026-12-01',10.00,2,null),
+('cli-173','2026-12-03',5.00,1,null),
+('cli-1793379626051-o05a','2026-12-04',26.00,1,18.39),
+('cli-185','2026-12-03',1.50,1,null),
+('cli-187','2026-12-02',10.00,2,null),
+('cli-190','2026-12-01',5.00,1,null),
+('cli-197','2026-12-01',3.50,1,null),
+('cli-20261207-ecorecicle','2026-12-04',25.00,1,4.80),
+('cli-20261207-gessoalpha','2026-12-01',5.00,1,null),
+('cli-206','2026-12-03',1.00,1,null),
+('cli-207','2026-12-02',5.00,1,null),
+('cli-210','2026-12-02',10.00,2,null),
+('cli-220','2026-12-01',5.00,1,null),
+('cli-220','2026-12-03',5.00,1,null),
+('cli-244','2026-12-04',25.00,1,13.10),
+('cli-248','2026-12-02',4.00,1,null),
+('cli-262','2026-12-02',10.00,1,null),
+('cli-262','2026-12-04',8.00,1,null),
+('cli-278','2026-12-03',52.00,2,27.07),
+('cli-284','2026-12-01',5.00,1,null),
+('cli-284','2026-12-04',5.00,1,null),
+('cli-286','2026-12-04',5.00,1,null),
+('cli-30','2026-12-03',26.00,1,23.72),
+('cli-322','2026-12-02',5.00,1,null),
+('cli-41','2026-12-02',26.00,1,16.61),
+('cli-59','2026-12-01',26.00,1,null),
+('cli-59','2026-12-02',26.00,1,null),
+('cli-64','2026-12-04',23.40,1,null),
+('cli-66','2026-12-03',26.00,1,null),
+('cli-70','2026-12-03',26.00,1,null),
+('cli-72','2026-12-01',23.40,1,null),
+('cli-79','2026-12-04',26.00,1,null),
+('cli-8','2026-12-01',52.00,2,41.35),
+('cli-84','2026-12-04',26.00,1,19.50),
+('cli-90','2026-12-03',26.00,1,23.46)
+on conflict (client_id, collect_date) do update
+set volume_m3 = excluded.volume_m3,
+    trocas = excluded.trocas,
+    toneladas = excluded.toneladas;
+
+insert into public.client_monthly_volumes (id, client_id, month, volume_m3, toneladas, label)
+select 'vol-' || c.id || '-2026-12-01', c.id, '2026-12-01',
+       round(sum(co.volume_m3)::numeric, 2),
+       round(coalesce(sum(co.toneladas), 0)::numeric, 2),
+       null
+from public.coletas co
+join public.clients c on c.id = co.client_id
+where co.collect_date >= '2026-12-01' and co.collect_date < '2027-01-01'
+group by c.id
+on conflict (client_id, month) do update
+set volume_m3 = excluded.volume_m3,
+    toneladas = excluded.toneladas;
+
+update public.clients c
+set last_collect_at = greatest(coalesce(c.last_collect_at, x.ultima), x.ultima)
+from (
+  select client_id, max(collect_date) as ultima
+  from public.coletas
+  where collect_date >= '2026-12-01' and collect_date < '2027-01-01'
+  group by client_id
+) x
+where c.id = x.client_id;
