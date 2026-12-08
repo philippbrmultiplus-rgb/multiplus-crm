@@ -1,0 +1,10 @@
+update public.client_segment_history
+set segment = 'Poli'
+where client_id = 'cli-159'
+  and from_date = '1900-01-01';
+
+insert into public.client_segment_history (client_id, segment, from_date, volume_antes)
+values ('cli-159', 'Rollon', '2026-12-01', 0)
+on conflict (client_id, from_date) do update
+  set segment = excluded.segment,
+      volume_antes = excluded.volume_antes;

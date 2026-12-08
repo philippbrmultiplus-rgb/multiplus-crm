@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -36,6 +36,7 @@ import {
 import { useData } from "@/lib/DataContext";
 import { formatDateBR, formatM3, MESES, mesLabel } from "@/lib/geo";
 import { formatarReais } from "@/lib/pagamento";
+import { indexarSegmentoHistorico, segmentoNoMes } from "@/lib/segmentoHistorico";
 import type { BaseCalculo, Client, ClientPayment, CondicaoPagamento } from "@/lib/types";
 
 /** capacidade da caçamba cheia usada como referência de carga (Roll On padrão) */
@@ -227,6 +228,22 @@ export default function PagamentosMensais() {
     return mapa;
   }, [state.clients]);
 
+  // histórico de segmento: o mês calculado usa o segmento vigente naquele mês
+  const indiceSegmentos = useMemo(
+    () => indexarSegmentoHistorico(state.segmentHistory ?? []),
+    [state.segmentHistory],
+  );
+
+  /** capacidade da caçamba no mês calculado (segmento do mês, não o do cadastro de hoje) */
+  const capacidadeNoMes = useCallback(
+    (cliente?: Client | null) => {
+      if (!cliente) return capacidadeDaCacamba(cliente);
+      const segmento = segmentoNoMes(indiceSegmentos, cliente.id, mes, cliente.segment ?? "");
+      return capacidadeDaCacamba({ ...cliente, segment: segmento });
+    },
+    [indiceSegmentos, mes],
+  );
+
   const quantidadesPorCliente = useMemo(() => {
     const mapa = new Map<string, { volumeM3: number; toneladas: number; cargas: number }>();
     for (const c of coletas) {
@@ -270,7 +287,7 @@ export default function PagamentosMensais() {
         toneladas: 0,
         cargas: 0,
       };
-      const capacidade = capacidadeDaCacamba(cliente);
+      const capacidade = capacidadeNoMes(cliente);
       const valorUnitario = p.valorUnitario ?? 0;
 
       if (p.direcao === "receber") {
@@ -401,7 +418,7 @@ export default function PagamentosMensais() {
       })
       .map(([clientId, q]) => {
         const cliente = clientes.get(clientId);
-        const capacidade = capacidadeDaCacamba(cliente);
+        const capacidade = capacidadeNoMes(cliente);
         return {
           clientId,
           cliente: cliente?.name ?? clientId,
@@ -420,7 +437,7 @@ export default function PagamentosMensais() {
     let cargasNoMes = 0;
     for (const [clientId, q] of quantidadesPorCliente.entries()) {
       volumeNoMes += q.volumeM3;
-      const capacidade = capacidadeDaCacamba(clientes.get(clientId));
+      const capacidade = capacidadeNoMes(clientes.get(clientId));
       cargasNoMes += capacidade > 0 ? q.volumeM3 / capacidade : 0;
     }
 
@@ -448,7 +465,7 @@ export default function PagamentosMensais() {
       clientesComMovimento: quantidadesPorCliente.size,
       semPeso: linhas.filter((l) => l.faltaPeso),
     };
-  }, [state.payments, clientes, quantidadesPorCliente, cargasPorCliente, mes]);
+  }, [state.payments, clientes, quantidadesPorCliente, cargasPorCliente, capacidadeNoMes, mes]);
 
   const lista = useMemo(() => {
     if (filtro === "fechamento_mensal") return dados.fechamento;
