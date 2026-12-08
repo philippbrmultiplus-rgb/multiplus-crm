@@ -1,0 +1,18 @@
+alter table public.client_segment_history
+  add column if not exists volume_antes numeric;
+
+comment on column public.client_segment_history.volume_antes is 'Volume (m³) do mês da troca lançado antes da data da troca: continua no segmento anterior';
+
+update public.client_segment_history h
+set volume_antes = coalesce(
+  (
+    select sum(ct.volume_m3)
+    from public.coletas ct
+    where ct.client_id = h.client_id
+      and ct.collect_date >= date_trunc('month', h.from_date)::date
+      and ct.collect_date < h.from_date
+  ),
+  0
+)
+where h.from_date > '1900-01-01'
+  and h.volume_antes is null;

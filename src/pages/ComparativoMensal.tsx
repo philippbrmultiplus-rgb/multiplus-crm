@@ -21,7 +21,10 @@ import {
 } from "@/components/ui/table";
 import { useData } from "@/lib/DataContext";
 import { normalizarSegmento } from "@/lib/apresentacao";
-import { indexarSegmentoHistorico, segmentoNoMes } from "@/lib/segmentoHistorico";
+import {
+  indexarSegmentoHistorico,
+  volumesPorSegmentoNoMes,
+} from "@/lib/segmentoHistorico";
 import { volumesComExcecoes } from "@/lib/segmentoExcecoes";
 import { diasUteisNoMes, feriadosNoMes } from "@/lib/calendario";
 import { formatDateBR, formatM3, mesLabel, toLocalDateKey } from "@/lib/geo";
@@ -96,20 +99,21 @@ export default function ComparativoMensal() {
     const mapa = new Map<string, Omit<Linha, "total">>();
     // coletas que entraram em outro segmento contam no segmento informado
     const volumesDoRelatorio = volumesComExcecoes(volumes, state.segmentoExcecoes ?? []);
-    for (const v of volumesDoRelatorio) {
-      const cliente = v.clientId ? clients.find((c) => c.id === v.clientId) : undefined;
-      const segmentoDoCliente = v.segmento
-        ? v.segmento
-        : v.clientId
-          ? segmentoNoMes(indiceSegmentos, v.clientId, v.month, cliente?.segment ?? "")
-          : "";
-      const key = v.clientId ? `${v.clientId}|${segmentoDoCliente}` : `sem:${v.label ?? v.id}`;
+    /** soma volume (e o peso proporcional) na linha do cliente e segmento */
+    const somar = (
+      key: string,
+      cliente: (typeof clients)[number] | undefined,
+      v: (typeof volumesDoRelatorio)[number],
+      segmento: string,
+      volume: number,
+    ) => {
+      if (!(volume > 0)) return;
       const linha =
         mapa.get(key) ??
         {
           key,
           nome: cliente?.name ?? v.label ?? "—",
-          segmento: normalizarSegmento(segmentoDoCliente),
+          segmento: normalizarSegmento(segmento),
           semCadastro: !v.clientId,
           valores: {} as Record<string, number>,
           toneladas: {} as Record<string, number>,
@@ -117,9 +121,33 @@ export default function ComparativoMensal() {
           media: 0,
           queda: 0,
         };
-      linha.valores[v.month] = (linha.valores[v.month] ?? 0) + v.volumeM3;
-      linha.toneladas[v.month] = (linha.toneladas[v.month] ?? 0) + (v.toneladas ?? 0);
+      const peso = v.toneladas ? (v.toneladas * volume) / (v.volumeM3 || volume) : 0;
+      linha.valores[v.month] = (linha.valores[v.month] ?? 0) + volume;
+      linha.toneladas[v.month] = (linha.toneladas[v.month] ?? 0) + peso;
       mapa.set(key, linha);
+    };
+
+    for (const v of volumesDoRelatorio) {
+      const cliente = v.clientId ? clients.find((c) => c.id === v.clientId) : undefined;
+      if (!v.clientId) {
+        somar(`sem:${v.label ?? v.id}`, cliente, v, "", v.volumeM3);
+        continue;
+      }
+      // dentro do mês, o volume lançado antes da troca de segmento fica no segmento anterior
+      const atribuicoes = v.segmento
+        ? [{ segmento: v.segmento, volumeM3: v.volumeM3 }]
+        : volumesPorSegmentoNoMes(
+            indiceSegmentos,
+            v.clientId,
+            v.month,
+            cliente?.segment ?? "",
+            v.volumeM3,
+          );
+      for (const a of atribuicoes) {
+        // o rótulo do segmento é o mesmo usado no filtro; troca dentro do grupo não duplica a linha
+        const rotulo = normalizarSegmento(a.segmento);
+        somar(`${v.clientId}|${rotulo}`, cliente, v, rotulo, a.volumeM3);
+      }
     }
     return [...mapa.values()].map((l) => {
       const total = meses.reduce((acc, m) => acc + (l.valores[m] ?? 0), 0);

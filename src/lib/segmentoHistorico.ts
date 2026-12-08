@@ -57,3 +57,65 @@ export function segmentoNoMes(
   const ultimoDia = new Date(Date.UTC(ano, numeroMes, 0)).toISOString().slice(0, 10);
   return segmentoNaData(indice, clientId, ultimoDia, segmentoAtual);
 }
+
+export interface VolumeNoSegmento {
+  segmento: string;
+  volumeM3: number;
+}
+
+/**
+ * Divide o volume de um mês entre os segmentos vigentes naquele mês.
+ * Quando o segmento logístico muda no meio do mês, o volume já lançado até a data da
+ * troca continua no segmento anterior e só as entradas a partir da troca vão para o novo.
+ */
+export function volumesPorSegmentoNoMes(
+  indice: IndiceSegmentos,
+  clientId: string,
+  mes: string,
+  segmentoAtual: string,
+  volumeM3: number,
+): VolumeNoSegmento[] {
+  const referencia = String(mes ?? "").slice(0, 7);
+  const [ano, numeroMes] = referencia.split("-").map(Number);
+  if (!(volumeM3 > 0)) return [];
+  if (!ano || !numeroMes || !clientId) return [{ segmento: segmentoAtual, volumeM3 }];
+
+  const inicio = `${referencia}-01`;
+  const ultimoDia = new Date(Date.UTC(ano, numeroMes, 0)).toISOString().slice(0, 10);
+  const lista = indice.get(clientId) ?? [];
+  const trocasNoMes = lista.filter((h) => {
+    const dia = String(h.from ?? "").slice(0, 10);
+    return dia > inicio && dia <= ultimoDia;
+  });
+  if (trocasNoMes.length === 0) {
+    return [{ segmento: segmentoNaData(indice, clientId, ultimoDia, segmentoAtual), volumeM3 }];
+  }
+
+  const arredondar = (v: number) => Math.round(v * 100) / 100;
+  const saida: VolumeNoSegmento[] = [];
+  const somar = (segmento: string, volume: number) => {
+    const valor = arredondar(volume);
+    if (valor <= 0) return;
+    const ultimo = saida[saida.length - 1];
+    if (ultimo && ultimo.segmento === segmento) {
+      ultimo.volumeM3 = arredondar(ultimo.volumeM3 + valor);
+    } else {
+      saida.push({ segmento, volumeM3: valor });
+    }
+  };
+
+  let segmento = segmentoNaData(indice, clientId, inicio, segmentoAtual);
+  let atribuido = 0;
+  for (const troca of trocasNoMes) {
+    // sem o volume conhecido, o mês fica no segmento anterior (não move volume sem data)
+    const limite = Math.min(
+      Math.max(troca.volumeAntes != null ? troca.volumeAntes : volumeM3, atribuido),
+      volumeM3,
+    );
+    somar(segmento, limite - atribuido);
+    atribuido = limite;
+    segmento = troca.segment;
+  }
+  somar(segmento, volumeM3 - atribuido);
+  return saida;
+}

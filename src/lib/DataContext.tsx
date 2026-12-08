@@ -1343,7 +1343,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       supabase.from("internal_prospect_notes").select("*").order("created_at"),
       supabase.from("client_prospect_notes").select("*").order("created_at"),
       supabase.from("client_notes").select("*").order("created_at", { ascending: false }),
-      supabase.from("client_segment_history").select("client_id, segment, from_date"),
+      supabase.from("client_segment_history").select("client_id, segment, from_date, volume_antes"),
       supabase
         .from("coletas")
         .select("client_id, collect_date, volume_m3, toneladas, segmento")
@@ -1407,6 +1407,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
         clientId: String(row.client_id ?? ""),
         segment: String(row.segment ?? ""),
         from: String(row.from_date ?? "").slice(0, 10),
+        volumeAntes: row.volume_antes != null ? Number(row.volume_antes) : null,
       };
     });
     setPermissoes(
@@ -2213,6 +2214,22 @@ export function DataProvider({ children }: { children: ReactNode }) {
         const anteriores: SegmentoHistorico[] = tinhaHistorico
           ? []
           : [{ clientId: id, segment: antes.segment ?? "", from: "1900-01-01" }];
+        // volume do mês da troca já lançado antes da data: continua no segmento anterior
+        const mesDaTroca = `${hoje.slice(0, 7)}-01`;
+        const { data: coletasDoMes, error: vErr } = await supabase
+          .from("coletas")
+          .select("volume_m3")
+          .eq("client_id", id)
+          .gte("collect_date", mesDaTroca)
+          .lt("collect_date", hoje);
+        const volumeAntes = vErr
+          ? null
+          : Math.round(
+              (coletasDoMes ?? []).reduce(
+                (acc, r) => acc + Number((r as Record<string, unknown>).volume_m3 ?? 0),
+                0,
+              ) * 100,
+            ) / 100;
         let erroHistorico: string | null = null;
         if (anteriores.length > 0) {
           const { error: hErr } = await supabase
@@ -2227,7 +2244,12 @@ export function DataProvider({ children }: { children: ReactNode }) {
           const { error: hErr } = await supabase
             .from("client_segment_history")
             .upsert(
-              { client_id: id, segment: patch.segment, from_date: hoje },
+              {
+                client_id: id,
+                segment: patch.segment,
+                from_date: hoje,
+                volume_antes: volumeAntes,
+              },
               { onConflict: "client_id,from_date" },
             );
           if (hErr) erroHistorico = hErr.message;
@@ -2249,7 +2271,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
                   ),
               ),
               ...anteriores,
-              { clientId: id, segment: patch.segment as string, from: hoje },
+              { clientId: id, segment: patch.segment as string, from: hoje, volumeAntes },
             ],
           }));
         }

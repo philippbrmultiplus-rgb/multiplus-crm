@@ -7,7 +7,10 @@ import { diasUteisDoMes, metaDoAno, metaDoMes, metasDoMes } from "./metas";
 import { formatDateBR } from "./geo";
 import { BASE_LAT, BASE_LNG, roadKm, toLocalDateKey } from "./geo";
 import type { AppState, CacambasTipo, Client, MonthlyVolume, SegmentoHistorico } from "./types";
-import { indexarSegmentoHistorico, segmentoNoMes } from "./segmentoHistorico";
+import {
+  indexarSegmentoHistorico,
+  volumesPorSegmentoNoMes,
+} from "./segmentoHistorico";
 import { volumesComExcecoes } from "./segmentoExcecoes";
 
 export const NOMES_MES = [
@@ -303,30 +306,66 @@ function montarLinhas(
   const comExcecao = volumesComExcecoes(volumes, segmentoExcecoes);
 
   const mapa = new Map<string, Linha>();
-  for (const v of comExcecao) {
-    const cliente = v.clientId ? porCliente.get(v.clientId) : undefined;
-    const segmentoDoCliente = v.segmento
-      ? v.segmento
-      : v.clientId
-        ? segmentoNoMes(indiceSegmentos, v.clientId, v.month, cliente?.segment ?? "")
-        : "";
-    const chave = v.clientId
-      ? `${v.clientId}|${segmentoDoCliente}`
-      : `sem:${v.label ?? v.id}`;
+
+  /** soma o volume do mês na linha do cliente e segmento */
+  const somar = (
+    chave: string,
+    nome: string,
+    cidade: string,
+    segmento: string,
+    comercial: string,
+    excecao: boolean,
+    mes: string,
+    volume: number,
+  ) => {
+    if (!(volume > 0)) return;
     let linha = mapa.get(chave);
     if (!linha) {
       linha = {
         chave,
-        nome: cliente?.name ?? v.label ?? SEM_CADASTRO,
-        cidade: cliente?.city ?? "",
-        segmento: normalizarSegmento(segmentoDoCliente),
-        comercial: cliente?.segmentoComercial?.trim() || "Sem segmento",
-        excecao: Boolean(v.segmento),
+        nome,
+        cidade,
+        segmento: normalizarSegmento(segmento),
+        comercial,
+        excecao,
         valores: new Map(),
       };
       mapa.set(chave, linha);
     }
-    linha.valores.set(v.month, (linha.valores.get(v.month) ?? 0) + v.volumeM3);
+    linha.valores.set(mes, (linha.valores.get(mes) ?? 0) + volume);
+  };
+
+  for (const v of comExcecao) {
+    const cliente = v.clientId ? porCliente.get(v.clientId) : undefined;
+    const nome = cliente?.name ?? v.label ?? SEM_CADASTRO;
+    const cidade = cliente?.city ?? "";
+    const comercial = cliente?.segmentoComercial?.trim() || "Sem segmento";
+    if (!v.clientId) {
+      somar(`sem:${v.label ?? v.id}`, nome, cidade, "", comercial, false, v.month, v.volumeM3);
+      continue;
+    }
+    // dentro do mês, o volume lançado antes da troca de segmento fica no segmento anterior
+    const atribuicoes = v.segmento
+      ? [{ segmento: v.segmento, volumeM3: v.volumeM3 }]
+      : volumesPorSegmentoNoMes(
+          indiceSegmentos,
+          v.clientId,
+          v.month,
+          cliente?.segment ?? "",
+          v.volumeM3,
+        );
+    for (const a of atribuicoes) {
+      somar(
+        `${v.clientId}|${a.segmento}`,
+        nome,
+        cidade,
+        a.segmento,
+        comercial,
+        Boolean(v.segmento),
+        v.month,
+        a.volumeM3,
+      );
+    }
   }
   return [...mapa.values()];
 }
@@ -360,6 +399,39 @@ function resumirPorCampo(
       };
     })
     .sort((a, b) => b.atual - a.atual || a.nome.localeCompare(b.nome, "pt-BR"));
+}
+
+/** junta em uma linha por cliente as linhas separadas por segmento (troca no meio do mês) */
+function linhasPorCliente(linhas: Linha[]): Linha[] {
+  const mapa = new Map<string, Linha>();
+  for (const l of linhas) {
+    const chave = l.chave.startsWith("sem:") ? l.chave : l.chave.split("|")[0];
+    const atual = mapa.get(chave);
+    if (!atual) {
+      mapa.set(chave, { ...l, chave, valores: new Map(l.valores) });
+      continue;
+    }
+    for (const [mes, valor] of l.valores) {
+      atual.valores.set(mes, (atual.valores.get(mes) ?? 0) + valor);
+    }
+    atual.excecao = Boolean(atual.excecao && l.excecao);
+  }
+  return [...mapa.values()];
+}
+
+/** segmento com o maior volume do cliente naquele mês (rótulo das listas por cliente) */
+function segmentoDoMes(linhas: Linha[], chaveCliente: string, mes: string): string {
+  let escolhido = "";
+  let maior = -1;
+  for (const l of linhas) {
+    if (l.chave.split("|")[0] !== chaveCliente) continue;
+    const volume = l.valores.get(mes) ?? 0;
+    if (volume > maior) {
+      maior = volume;
+      escolhido = l.segmento;
+    }
+  }
+  return escolhido;
 }
 
 /** monta todos os números da apresentação do mês pedido (yyyy-mm-01) */
@@ -421,7 +493,10 @@ export function construirApresentacao(state: AppState, mes: string): Apresentaca
     };
   });
 
-  const top10: TopCliente[] = linhas
+  const linhasDoCliente = linhasPorCliente(linhas);
+  const mesAnterior = anteriores[anteriores.length - 1] ?? "";
+
+  const top10: TopCliente[] = linhasDoCliente
     .map((l) => {
       const atual = l.valores.get(alvo) ?? 0;
       const antes = l.valores.get(anteriores[anteriores.length - 1] ?? "") ?? 0;
@@ -514,17 +589,17 @@ export function construirApresentacao(state: AppState, mes: string): Apresentaca
   const mediaMensal = mesesDoAno.length ? realizado / mesesDoAno.length : 0;
   const projecao = mediaMensal * 12;
 
-  const filaEspera: ClienteVolume[] = linhas
-    .filter((l) => (l.valores.get(alvo) ?? 0) <= 0 && (l.valores.get(anteriores[anteriores.length - 1] ?? "") ?? 0) > 0)
+  const filaEspera: ClienteVolume[] = linhasDoCliente
+    .filter((l) => (l.valores.get(alvo) ?? 0) <= 0 && (l.valores.get(mesAnterior) ?? 0) > 0)
     .map((l) => ({
       nome: l.nome,
       cidade: l.cidade,
-      segmento: l.segmento,
-      volume: l.valores.get(anteriores[anteriores.length - 1] ?? "") ?? 0,
+      segmento: segmentoDoMes(linhas, l.chave, mesAnterior),
+      volume: l.valores.get(mesAnterior) ?? 0,
     }))
     .sort((a, b) => b.volume - a.volume || a.nome.localeCompare(b.nome, "pt-BR"));
 
-  const novos: ClienteVolume[] = linhas
+  const novos: ClienteVolume[] = linhasDoCliente
     .filter((l) => {
       if (l.excecao) return false;
       const primeiro = [...l.valores.keys()].sort()[0];
@@ -533,7 +608,7 @@ export function construirApresentacao(state: AppState, mes: string): Apresentaca
     .map((l) => ({
       nome: l.nome,
       cidade: l.cidade,
-      segmento: l.segmento,
+      segmento: segmentoDoMes(linhas, l.chave, alvo),
       volume: l.valores.get(alvo) ?? 0,
     }))
     .sort((a, b) => b.volume - a.volume || a.nome.localeCompare(b.nome, "pt-BR"));

@@ -310,6 +310,11 @@ export interface SegmentoHistorico {
   segment: string;
   /** yyyy-mm-dd: vale a partir deste dia */
   from: string;
+  /**
+   * Volume (m³) do mês da troca lançado antes da data da troca: esse volume continua no
+   * segmento anterior; só as entradas a partir da troca contam no novo segmento.
+   */
+  volumeAntes?: number | null;
 }
 
 /** situação da atividade comercial (fluxo de aprovação) */
