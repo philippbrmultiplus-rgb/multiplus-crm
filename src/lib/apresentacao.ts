@@ -599,11 +599,23 @@ export function construirApresentacao(state: AppState, mes: string): Apresentaca
     }))
     .sort((a, b) => b.volume - a.volume || a.nome.localeCompare(b.nome, "pt-BR"));
 
+  // primeiro mês em que o cliente aparece na planilha, mesmo com volume zerado:
+  // quem já estava na carteira em mês anterior não entra como cliente novo no mês
+  const primeiroMesDoCliente = new Map<string, string>();
+  for (const v of state.volumes) {
+    if (!v.clientId) continue;
+    const atual = primeiroMesDoCliente.get(v.clientId);
+    if (!atual || v.month < atual) primeiroMesDoCliente.set(v.clientId, v.month);
+  }
+
   const novos: ClienteVolume[] = linhasDoCliente
     .filter((l) => {
       if (l.excecao) return false;
-      const primeiro = [...l.valores.keys()].sort()[0];
-      return primeiro === alvo && (l.valores.get(alvo) ?? 0) > 0;
+      if ((l.valores.get(alvo) ?? 0) <= 0) return false;
+      const primeiro = l.chave.startsWith("sem:")
+        ? [...l.valores.keys()].sort()[0]
+        : primeiroMesDoCliente.get(l.chave);
+      return primeiro === alvo;
     })
     .map((l) => ({
       nome: l.nome,

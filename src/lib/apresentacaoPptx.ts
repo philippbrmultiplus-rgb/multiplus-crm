@@ -689,14 +689,14 @@ export async function gerarPptx(slides: Slide[], nomeArquivo: string): Promise<v
 
     if (slide.tipo === "novos") {
       const s = novoSlide();
-      cabecalho(s, slide.titulo, slide.subtitulo, `${slide.clientes.length} novos`);
+      cabecalho(s, slide.titulo, slide.subtitulo, `${slide.totalClientes} novos`);
 
       s.addShape(pptx.ShapeType.roundRect, {
         x: 0.75, y: 1.45, w: 3.6, h: 4.8,
         fill: { color: "0B1F3A" }, line: { color: "123B72" }, rectRadius: 0.16,
       });
       s.addText("CLIENTES NOVOS", { x: 1.07, y: 1.75, w: 3.0, h: 0.26, fontSize: 9, bold: true, color: "9CC0F0", charSpacing: 2 });
-      s.addText(String(slide.clientes.length), { x: 1.07, y: 2.02, w: 3.0, h: 0.9, fontSize: 54, bold: true, color: "FFFFFF" });
+      s.addText(String(slide.totalClientes), { x: 1.07, y: 2.02, w: 3.0, h: 0.9, fontSize: 54, bold: true, color: "FFFFFF" });
       s.addText(`primeira coleta em ${slide.mesNome.toLowerCase()}`, { x: 1.07, y: 2.92, w: 3.0, h: 0.26, fontSize: 10, color: "CBD9EC" });
       s.addText("VOLUME TRAZIDO", { x: 1.07, y: 3.45, w: 3.0, h: 0.26, fontSize: 9, bold: true, color: "9CC0F0", charSpacing: 2 });
       s.addText(`${num(Math.round(slide.total * 10) / 10)} m³`, { x: 1.07, y: 3.72, w: 3.0, h: 0.5, fontSize: 26, bold: true, color: hex(CORES.dourado) });

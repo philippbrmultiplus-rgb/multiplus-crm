@@ -969,7 +969,7 @@ export function SlideView({ slide }: { slide: Slide }) {
     return (
       <div style={{ width: "100%", height: "100%", background: CORES.fundo, position: "relative" }}>
         <Titulo texto={slide.titulo} subtitulo={slide.subtitulo} />
-        <Selo texto={`${slide.clientes.length} novos`} />
+        <Selo texto={`${slide.totalClientes} novos`} />
 
         <Caixa
           style={{
@@ -987,7 +987,7 @@ export function SlideView({ slide }: { slide: Slide }) {
             CLIENTES NOVOS
           </div>
           <div style={{ fontSize: ptPx(58), fontWeight: 700, color: CORES.branco, lineHeight: 1, marginTop: polegada(0.08) }}>
-            {slide.clientes.length}
+            {slide.totalClientes}
           </div>
           <div style={{ fontSize: ptPx(10.5), color: "#CBD9EC", marginTop: polegada(0.04) }}>
             primeira coleta em {slide.mesNome.toLowerCase()}

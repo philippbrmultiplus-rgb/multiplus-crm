@@ -107,6 +107,8 @@ export type Slide =
       subtitulo: string;
       mesNome: string;
       clientes: { nome: string; cidade: string; segmento: string; volume: number }[];
+      /** quantidade total de clientes novos no mês (a lista mostra os 10 maiores) */
+      totalClientes: number;
       total: number;
     }
   | { tipo: "obrigado" };
@@ -284,6 +286,7 @@ export function montarSlides(dados: ApresentacaoMensal): Slide[] {
         segmento: c.segmento || "—",
         volume: c.volume,
       })),
+      totalClientes: dados.novos.length,
       total: dados.novos.reduce((acc, c) => acc + c.volume, 0),
     });
   }
