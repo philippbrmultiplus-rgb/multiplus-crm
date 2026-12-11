@@ -26,6 +26,12 @@ export type Slide =
       /** volume realizado no mês */
       realizado: number;
       diasUteis: number;
+      /** meta de entrada de um dia útil (soma das metas diárias dos segmentos) */
+      metaDia: number;
+      /** média de entrada por dia útil decorrido no mês */
+      mediaDia: number;
+      /** dias úteis usados na média (decorridos, quando o mês está em andamento) */
+      diasUteisMedia: number;
       segmentos: { nome: string; dia: number; meta: number; realizado: number }[];
     }
   | {
@@ -148,6 +154,9 @@ export function montarSlides(dados: ApresentacaoMensal): Slide[] {
     total: dados.meta,
     realizado: dados.total,
     diasUteis: dados.diasUteisMes,
+    metaDia: dados.metaDia,
+    mediaDia: dados.mediaDia,
+    diasUteisMedia: dados.diasUteis,
     segmentos: dados.metasSegmentos.map((m) => ({
       nome: m.nome,
       dia: m.dia,

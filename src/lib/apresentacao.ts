@@ -653,6 +653,10 @@ export function construirApresentacao(state: AppState, mes: string): Apresentaca
     atingimento: meta > 0 ? (total / meta) * 100 : 0,
     diasUteis,
     diasUteisMes,
+    /** meta de entrada de um dia útil (soma das metas diárias dos segmentos) */
+    metaDia: metasDia.total,
+    /** média de entrada por dia útil decorrido no mês */
+    mediaDia: diasUteis > 0 ? total / diasUteis : 0,
     parcial,
     corteEm: parcial ? formatDateBR(hoje) : null,
     clientesAtendidos: linhas.filter((l) => (l.valores.get(alvo) ?? 0) > 0).length,

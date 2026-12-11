@@ -295,6 +295,9 @@ export function SlideView({ slide }: { slide: Slide }) {
     const inicio = (13.333 - (cards.length * largura + (cards.length - 1) * vao)) / 2;
     const pctTotal = slide.total > 0 ? (slide.realizado / slide.total) * 100 : 0;
     const corTotal = pctTotal >= 100 ? CORES.verde : pctTotal >= 90 ? CORES.dourado : "#FF8F9B";
+    const pctMediaDia = slide.metaDia > 0 ? (slide.mediaDia / slide.metaDia) * 100 : 0;
+    const corMediaDia =
+      pctMediaDia >= 100 ? CORES.verde : pctMediaDia >= 90 ? CORES.dourado : "#FF8F9B";
     return (
       <div style={{ width: "100%", height: "100%", background: CORES.navy, position: "relative", overflow: "hidden" }}>
         <Caixa
@@ -361,10 +364,64 @@ export function SlideView({ slide }: { slide: Slide }) {
           );
         })}
 
+        {/* entrada média por dia útil: meta combinada x realizado */}
+        <div
+          style={{
+            position: "absolute",
+            left: polegada(0.85),
+            top: polegada(5.38),
+            display: "flex",
+            gap: polegada(0.28),
+          }}
+        >
+          <div
+            style={{
+              background: "rgba(255,255,255,0.08)",
+              border: "1px solid rgba(255,255,255,0.18)",
+              borderRadius: polegada(0.16),
+              padding: `${polegada(0.1)} ${polegada(0.24)}`,
+            }}
+          >
+            <div style={{ fontSize: ptPx(9.5), fontWeight: 700, letterSpacing: 1.2, color: "#9CC0F0" }}>
+              META DIÁRIA DE ENTRADA
+            </div>
+            <div style={{ display: "flex", alignItems: "baseline", gap: polegada(0.1), color: CORES.branco }}>
+              <span style={{ fontSize: ptPx(21), fontWeight: 700 }}>
+                {formatM3(Math.round(slide.metaDia * 10) / 10)}
+              </span>
+              <span style={{ fontSize: ptPx(10), color: "#9CC0F0" }}>m³ por dia útil</span>
+            </div>
+          </div>
+          <div
+            style={{
+              background: "rgba(255,255,255,0.08)",
+              border: "1px solid rgba(255,255,255,0.18)",
+              borderRadius: polegada(0.16),
+              padding: `${polegada(0.1)} ${polegada(0.24)}`,
+            }}
+          >
+            <div style={{ fontSize: ptPx(9.5), fontWeight: 700, letterSpacing: 1.2, color: "#9CC0F0" }}>
+              MÉDIA DIÁRIA DE ENTRADA
+            </div>
+            <div style={{ display: "flex", alignItems: "baseline", gap: polegada(0.1), color: CORES.branco }}>
+              <span style={{ fontSize: ptPx(21), fontWeight: 700 }}>
+                {formatM3(Math.round(slide.mediaDia * 10) / 10)}
+              </span>
+              <span style={{ fontSize: ptPx(10), color: "#9CC0F0" }}>m³ por dia útil</span>
+              <span style={{ fontSize: ptPx(11), fontWeight: 700, color: corMediaDia }}>
+                {num(pctMediaDia)}%
+              </span>
+              <span style={{ fontSize: ptPx(9), color: "#9CC0F0" }}>
+                em {slide.diasUteisMedia} dias úteis
+              </span>
+            </div>
+          </div>
+        </div>
+
         <Caixa
           style={{
             left: polegada(0.85),
-            top: polegada(5.6),
+            top: polegada(6.16),
             display: "flex",
             alignItems: "baseline",
             gap: polegada(0.22),

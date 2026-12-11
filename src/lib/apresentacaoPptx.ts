@@ -179,6 +179,39 @@ export async function gerarPptx(slides: Slide[], nomeArquivo: string): Promise<v
 
       const pctTotal = slide.total > 0 ? (slide.realizado / slide.total) * 100 : 0;
       const corTotal = pctTotal >= 100 ? hex(CORES.verde) : pctTotal >= 90 ? hex(CORES.dourado) : "FF8F9B";
+
+      // entrada média por dia útil: meta combinada x realizado
+      const pctMediaDia = slide.metaDia > 0 ? (slide.mediaDia / slide.metaDia) * 100 : 0;
+      const corMediaDia =
+        pctMediaDia >= 100 ? hex(CORES.verde) : pctMediaDia >= 90 ? hex(CORES.dourado) : "FF8F9B";
+      [0, 1].forEach((i) => {
+        const ehMedia = i === 1;
+        const x = 0.85 + i * 4.35;
+        s.addShape(pptx.ShapeType.roundRect, {
+          x, y: 5.38, w: 4.05, h: 0.68,
+          fill: { color: "14304F" }, line: { color: "2A4870" }, rectRadius: 0.1,
+        });
+        s.addText(ehMedia ? "MÉDIA DIÁRIA DE ENTRADA" : "META DIÁRIA DE ENTRADA", {
+          x: x + 0.2, y: 5.44, w: 3.65, h: 0.22, fontSize: 8.5, bold: true, color: "9CC0F0", charSpacing: 0.6,
+        });
+        s.addText(
+          [
+            {
+              text: `${num(Math.round((ehMedia ? slide.mediaDia : slide.metaDia) * 10) / 10)} m³`,
+              options: { fontSize: 18, bold: true, color: "FFFFFF" },
+            },
+            { text: "  por dia útil", options: { fontSize: 9, color: "9CC0F0" } },
+            ...(ehMedia
+              ? [
+                  { text: `  ${num(pctMediaDia)}%`, options: { fontSize: 10, bold: true, color: corMediaDia } },
+                  { text: `  em ${slide.diasUteisMedia} dias úteis`, options: { fontSize: 8, color: "9CC0F0" } },
+                ]
+              : []),
+          ],
+          { x: x + 0.2, y: 5.66, w: 3.7, h: 0.32, fontSize: 18, valign: "middle" },
+        );
+      });
+
       s.addText(
         [
           { text: "META DO MÊS   ", options: { fontSize: 12, bold: true, color: "9CC0F0", charSpacing: 1.2 } },
@@ -187,7 +220,7 @@ export async function gerarPptx(slides: Slide[], nomeArquivo: string): Promise<v
           { text: `   ${num(pctTotal)}%`, options: { fontSize: 15, bold: true, color: corTotal } },
           { text: `   · ${slide.diasUteis} dias úteis`, options: { fontSize: 11, color: "9CC0F0" } },
         ],
-        { x: 0.85, y: 5.5, w: 11.8, h: 0.6, valign: "middle" },
+        { x: 0.85, y: 6.16, w: 11.8, h: 0.6, valign: "middle" },
       );
       logotipo(s, true);
       continue;
