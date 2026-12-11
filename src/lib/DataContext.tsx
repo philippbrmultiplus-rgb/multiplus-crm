@@ -34,6 +34,7 @@ import type {
   RouteVisit,
   Settings,
   Atividade,
+  AtividadeComentario,
   AtividadeStatus,
   SegmentoHistorico,
   SegmentoExcecao,
@@ -306,6 +307,9 @@ function atividadeFromRow(r: Record<string, any>): Atividade {
     criadoPor: r.criado_por ?? null,
     finalizadoEm: r.finalizado_em ? String(r.finalizado_em) : null,
     aprovadoPor: r.aprovado_por ?? null,
+    recusadoEm: r.recusado_em ? String(r.recusado_em) : null,
+    motivoRecusa: r.motivo_recusa ?? null,
+    recusadoPor: r.recusado_por ?? null,
     createdAt: String(r.created_at ?? ""),
     updatedAt: String(r.updated_at ?? ""),
   };
@@ -961,6 +965,15 @@ interface DataContextValue {
   marcarAtividadeRealizada: (id: string) => Promise<string | null>;
   /** gestor/coordenador aprova e finaliza a atividade */
   aprovarAtividade: (id: string) => Promise<string | null>;
+  /** gestor/coordenador devolve a atividade ao vendedor com o motivo escrito */
+  recusarAtividade: (id: string, motivo: string) => Promise<string | null>;
+  /** comentários do gestor lançados na atividade */
+  carregarComentariosAtividade: (atividadeId: string) => Promise<AtividadeComentario[]>;
+  adicionarComentarioAtividade: (
+    atividadeId: string,
+    texto: string,
+    tipo?: "comentario" | "recusa",
+  ) => Promise<string | null>;
   excluirAtividade: (id: string) => Promise<string | null>;
   /** relê a planilha de coletas publicada no app (volumes, cadência e histórico) */
   recarregarPlanilha: () => Promise<void>;
@@ -2581,6 +2594,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
       .update({
         atualizacao_comercial: texto,
         atualizacao_em: agora,
+        // a atualização do vendedor responde à devolução do gestor
+        recusado_em: null,
+        motivo_recusa: null,
+        recusado_por: null,
         updated_at: agora,
       })
       .eq("id", id);
@@ -2591,7 +2608,13 @@ export function DataProvider({ children }: { children: ReactNode }) {
     if (!uidRef.current) return "Faça login para concluir a atividade.";
     const { error } = await supabase
       .from("atividades")
-      .update({ status: "aguardando_aprovacao", updated_at: new Date().toISOString() })
+      .update({
+        status: "aguardando_aprovacao",
+        recusado_em: null,
+        motivo_recusa: null,
+        recusado_por: null,
+        updated_at: new Date().toISOString(),
+      })
       .eq("id", id);
     return error ? error.message : null;
   }, []);
@@ -2605,11 +2628,86 @@ export function DataProvider({ children }: { children: ReactNode }) {
         status: "finalizada",
         finalizado_em: agora,
         aprovado_por: uidRef.current,
+        recusado_em: null,
+        motivo_recusa: null,
+        recusado_por: null,
         updated_at: agora,
       })
       .eq("id", id);
     return error ? error.message : null;
   }, []);
+
+  /** devolve a atividade ao vendedor, guardando o motivo no histórico */
+  const recusarAtividade = useCallback(
+    async (id: string, motivo: string) => {
+      if (!uidRef.current) return "Faça login para devolver a atividade.";
+      const agora = new Date().toISOString();
+      const texto = motivo.trim();
+      const { error } = await supabase
+        .from("atividades")
+        .update({
+          status: "aberta",
+          recusado_em: agora,
+          motivo_recusa: texto || null,
+          recusado_por: uidRef.current,
+          updated_at: agora,
+        })
+        .eq("id", id);
+      if (error) return error.message;
+      if (texto) {
+        const { error: cErr } = await supabase.from("atividade_comentarios").insert({
+          atividade_id: id,
+          autor_id: uidRef.current,
+          autor_nome: user?.fullName ?? "",
+          tipo: "recusa",
+          texto,
+        });
+        if (cErr) return cErr.message;
+      }
+      return null;
+    },
+    [user?.fullName],
+  );
+
+  const comentarioFromRow = (r: Record<string, any>): AtividadeComentario => ({
+    id: String(r.id ?? ""),
+    atividadeId: String(r.atividade_id ?? ""),
+    autorId: r.autor_id ?? null,
+    autorNome: String(r.autor_nome ?? ""),
+    tipo: r.tipo === "recusa" ? "recusa" : "comentario",
+    texto: String(r.texto ?? ""),
+    createdAt: String(r.created_at ?? ""),
+  });
+
+  const carregarComentariosAtividade = useCallback(async (atividadeId: string) => {
+    const { data, error } = await supabase
+      .from("atividade_comentarios")
+      .select("*")
+      .eq("atividade_id", atividadeId)
+      .order("created_at");
+    if (error) {
+      console.warn("comentários da atividade:", error.message);
+      return [];
+    }
+    return (data ?? []).map((r) => comentarioFromRow(r as unknown as Record<string, any>));
+  }, []);
+
+  const adicionarComentarioAtividade = useCallback(
+    async (atividadeId: string, texto: string, tipo: "comentario" | "recusa" = "comentario") => {
+      if (!uidRef.current) return "Faça login para comentar.";
+      const limpo = texto.trim();
+      if (!limpo) return "Escreva o comentário.";
+      const { error } = await supabase.from("atividade_comentarios").insert({
+        atividade_id: atividadeId,
+        autor_id: uidRef.current,
+        autor_nome: user?.fullName ?? "",
+        tipo,
+        texto: limpo,
+      });
+      return error ? error.message : null;
+    },
+    [user?.fullName],
+  );
 
   const excluirAtividade = useCallback(async (id: string) => {
     const { error } = await supabase.from("atividades").delete().eq("id", id);
@@ -4502,6 +4600,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     atualizarComercial,
     marcarAtividadeRealizada,
     aprovarAtividade,
+    recusarAtividade,
+    carregarComentariosAtividade,
+    adicionarComentarioAtividade,
     excluirAtividade,
     recarregarPlanilha,
     enviarAtualizacaoPlanilha,

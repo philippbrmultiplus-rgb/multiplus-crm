@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   CheckCircle2,
   ClipboardCheck,
+  Eye,
   History,
   Loader2,
   Lock,
@@ -9,6 +10,7 @@ import {
   Pencil,
   Plus,
   Trash2,
+  Undo2,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -41,13 +43,19 @@ import {
 import { Textarea } from "@/components/ui/textarea";
 import { useData } from "@/lib/DataContext";
 import { formatDateBR, toLocalDateKey } from "@/lib/geo";
-import type { Atividade, Client } from "@/lib/types";
+import type { Atividade, AtividadeComentario, Client } from "@/lib/types";
 
 /* ------------------------------------------------------------------ */
 /* situação da atividade (calculada todos os dias a partir das datas)  */
 /* ------------------------------------------------------------------ */
 
-type Situacao = "em_negociacao" | "a_vencer" | "vencida" | "aguardando" | "finalizada";
+type Situacao =
+  | "em_negociacao"
+  | "a_vencer"
+  | "vencida"
+  | "devolvida"
+  | "aguardando"
+  | "finalizada";
 
 const SITUACAO: Record<
   Situacao,
@@ -73,6 +81,13 @@ const SITUACAO: Record<
     badge: "bg-red-500/15 text-red-700 dark:text-red-400",
     numero: "text-red-600 dark:text-red-400",
     ponto: "bg-red-500",
+  },
+  devolvida: {
+    label: "Devolvida ao vendedor",
+    descricao: "o gestor pediu ajuste antes de aprovar",
+    badge: "bg-orange-500/15 text-orange-700 dark:text-orange-400",
+    numero: "text-orange-600 dark:text-orange-400",
+    ponto: "bg-orange-500",
   },
   aguardando: {
     label: "Aguardando aprovação",
@@ -107,6 +122,8 @@ function soData(iso: string | null): string {
 function situacaoDa(atividade: Atividade): Situacao {
   if (atividade.status === "finalizada") return "finalizada";
   if (atividade.status === "aguardando_aprovacao") return "aguardando";
+  // devolvida pelo gestor e ainda sem nova atualização do vendedor
+  if (atividade.recusadoEm) return "devolvida";
   const dias = diasEntre(hojeIso(), atividade.prazoFinal);
   if (dias < 0) return "vencida";
   if (dias <= 2) return "a_vencer";
@@ -122,6 +139,16 @@ function diasSemAtualizacao(atividade: Atividade): number {
   return Math.max(0, diasEntre(referencia, hojeIso()));
 }
 
+function dataHora(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const data = new Date(iso);
+  if (Number.isNaN(data.getTime())) return "—";
+  return `${formatDateBR(toLocalDateKey(iso))} ${data.toLocaleTimeString("pt-BR", {
+    hour: "2-digit",
+    minute: "2-digit",
+  })}`;
+}
+
 /* ------------------------------------------------------------------ */
 /* página                                                              */
 /* ------------------------------------------------------------------ */
@@ -130,12 +157,16 @@ export default function GestaoAtividades() {
   const {
     state,
     role,
+    user,
     carregarAtividades,
     criarAtividade,
     atualizarAtividade,
     atualizarComercial,
     marcarAtividadeRealizada,
     aprovarAtividade,
+    recusarAtividade,
+    carregarComentariosAtividade,
+    adicionarComentarioAtividade,
     excluirAtividade,
   } = useData();
 
@@ -148,18 +179,28 @@ export default function GestaoAtividades() {
   const [filtroSituacao, setFiltroSituacao] = useState("abertas");
   const [formAberto, setFormAberto] = useState(false);
   const [editando, setEditando] = useState<Atividade | null>(null);
-  const [comercialAlvo, setComercialAlvo] = useState<Atividade | null>(null);
+  const [detalhe, setDetalhe] = useState<Atividade | null>(null);
 
   const recarregar = useCallback(async () => {
     setCarregando(true);
     const lista = await carregarAtividades();
     setAtividades(lista);
     setCarregando(false);
+    return lista;
   }, [carregarAtividades]);
 
   useEffect(() => {
     void recarregar();
   }, [recarregar]);
+
+  /** recarrega a lista e mantém a janela aberta com a atividade atualizada */
+  const recarregarDetalhe = useCallback(
+    async (id: string) => {
+      const lista = await recarregar();
+      setDetalhe(lista.find((a) => a.id === id) ?? null);
+    },
+    [recarregar],
+  );
 
   const clientesPorId = useMemo(() => {
     const mapa = new Map<string, Client>();
@@ -181,6 +222,7 @@ export default function GestaoAtividades() {
       em_negociacao: 0,
       a_vencer: 0,
       vencida: 0,
+      devolvida: 0,
       aguardando: 0,
       finalizada: 0,
     };
@@ -229,49 +271,40 @@ export default function GestaoAtividades() {
     [recarregar],
   );
 
-  const acoesRapidas = {
-    atualizarComercial,
-    marcarAtividadeRealizada,
-    aprovarAtividade,
-    excluirAtividade,
-    avisar,
-  };
-
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Gestão de atividades</h1>
           <p className="max-w-2xl text-sm text-muted-foreground">
-            Área do gestor comercial — o vendedor atualiza o comercial e o gestor aprova a finalização
+            Clique em qualquer atividade para ver todos os dados, a ação e a atualização do vendedor
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <span className="inline-flex items-center gap-1.5 rounded-full border bg-card px-3 py-1.5 text-xs font-medium text-muted-foreground">
             <Lock className="h-3.5 w-3.5" />
             {podeGerir
-              ? "Gerente / coordenador: lança e altera"
-              : "Vendedor: registra a atualização comercial"}
+              ? "Gerente / coordenador: lança, comenta e aprova"
+              : "Vendedor: lança a atividade e registra a atualização"}
           </span>
-          {podeGerir && (
-            <Button
-              onClick={() => {
-                setEditando(null);
-                setFormAberto(true);
-              }}
-            >
-              <Plus className="mr-1.5 h-4 w-4" /> Nova atividade
-            </Button>
-          )}
+          <Button
+            onClick={() => {
+              setEditando(null);
+              setFormAberto(true);
+            }}
+          >
+            <Plus className="mr-1.5 h-4 w-4" /> Nova atividade
+          </Button>
         </div>
       </div>
 
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
         {(
           [
             ["em_negociacao", "Em negociação"],
             ["a_vencer", "A vencer"],
             ["vencida", "Vencidas"],
+            ["devolvida", "Devolvidas"],
             ["aguardando", "Aguardando aprovação"],
             ["finalizada", "Finalizadas"],
           ] as Array<[Situacao, string]>
@@ -345,33 +378,23 @@ export default function GestaoAtividades() {
                   <SelectItem value="em_negociacao">Em negociação</SelectItem>
                   <SelectItem value="a_vencer">A vencer</SelectItem>
                   <SelectItem value="vencida">Vencidas</SelectItem>
+                  <SelectItem value="devolvida">Devolvidas</SelectItem>
                   <SelectItem value="aguardando">Aguardando aprovação</SelectItem>
                 </SelectContent>
               </Select>
             </div>
           </div>
         </CardHeader>
-        <CardContent className="overflow-x-auto px-0 pb-0">
-          <Table className="[&_td]:border-r [&_td]:border-border/50 [&_td:last-child]:border-r-0 [&_th]:border-r [&_th]:border-primary-foreground/25 [&_th:last-child]:border-r-0">
+        <CardContent className="px-0 pb-0">
+          <Table className="w-full [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3">
             <TableHeader>
               <TableRow className="bg-primary hover:bg-primary">
-                {[
-                  "Responsável",
-                  "Cliente",
-                  "Segmento comercial",
-                  "Cidade",
-                  "Abertura",
-                  "Prazo final",
-                  "Status",
-                  "Ação",
-                  "Atualização comercial",
-                  "Dias abertos",
-                  "Dias s/ atualiz.",
-                  "Ações",
-                ].map((titulo) => (
+                {["Cliente", "Situação", "Prazo final", "Atualização", ""].map((titulo, i) => (
                   <TableHead
-                    key={titulo}
-                    className="whitespace-nowrap text-[11px] font-semibold uppercase tracking-wide text-primary-foreground"
+                    key={titulo || "acoes"}
+                    className={`text-[11px] font-semibold uppercase tracking-wide text-primary-foreground ${
+                      i === 3 ? "hidden sm:table-cell" : ""
+                    }`}
                   >
                     {titulo}
                   </TableHead>
@@ -381,7 +404,7 @@ export default function GestaoAtividades() {
             <TableBody>
               {filtradas.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={12} className="py-10 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
                     {carregando
                       ? "Carregando atividades…"
                       : "Nenhuma atividade com esses filtros. Ajuste a busca ou use “Nova atividade”."}
@@ -390,117 +413,81 @@ export default function GestaoAtividades() {
               ) : (
                 filtradas.map((a) => {
                   const s = situacaoDa(a);
-                  const cliente = a.clientId ? clientesPorId.get(a.clientId) : undefined;
                   return (
                     <TableRow
                       key={a.id}
-                      className="align-top odd:bg-muted/20 hover:bg-muted/40"
+                      className="cursor-pointer align-top odd:bg-muted/20 hover:bg-muted/40"
+                      onClick={() => setDetalhe(a)}
                     >
-                      <TableCell className="whitespace-nowrap text-sm font-medium">
-                        {a.responsavel || "—"}
+                      <TableCell className="whitespace-normal">
+                        <span className="block font-medium leading-tight">{a.clienteNome}</span>
+                        <span className="block text-[11px] text-muted-foreground">
+                          {[a.responsavel, a.cidade].filter(Boolean).join(" · ") ||
+                            "sem responsável"}
+                        </span>
+                        <span
+                          className="mt-0.5 line-clamp-1 block text-[11px] text-muted-foreground"
+                          title={a.acao}
+                        >
+                          {a.acao || "sem ação descrita"}
+                        </span>
                       </TableCell>
-                      <TableCell className="text-sm">
-                        <span className="font-medium">{a.clienteNome}</span>
-                        {cliente && (
-                          <span className="block text-[11px] text-muted-foreground">
-                            {cliente.segment || "sem segmento logístico"}
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs">
-                        {a.segmentoComercial || "—"}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap text-xs">{a.cidade || "—"}</TableCell>
-                      <TableCell className="whitespace-nowrap text-xs">
-                        {formatDateBR(a.abertura)}
+                      <TableCell className="whitespace-normal">
+                        <span
+                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${SITUACAO[s].badge}`}
+                        >
+                          {SITUACAO[s].label}
+                        </span>
+                        <span className="mt-1 block text-[11px] text-muted-foreground">
+                          {diasAbertos(a)}d desde a abertura
+                        </span>
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-xs">
                         {formatDateBR(a.prazoFinal)}
                       </TableCell>
-                      <TableCell>
-                        <span
-                          className={`inline-flex whitespace-nowrap rounded-full px-2 py-0.5 text-[11px] font-semibold ${SITUACAO[s].badge}`}
-                        >
-                          {SITUACAO[s].label}
+                      <TableCell className="hidden text-xs sm:table-cell">
+                        {a.atualizacaoEm ? formatDateBR(soData(a.atualizacaoEm)) : "—"}
+                        <span className="block text-[11px] text-muted-foreground">
+                          {diasSemAtualizacao(a)}d sem atualização
                         </span>
                       </TableCell>
-                      <TableCell className="max-w-48 text-xs">
-                        <span className="line-clamp-2" title={a.acao}>
-                          {a.acao || "—"}
-                        </span>
-                      </TableCell>
-                      <TableCell className="max-w-56 text-xs">
-                        <span className="line-clamp-2" title={a.atualizacaoComercial}>
-                          {a.atualizacaoComercial || "—"}
-                        </span>
-                        {a.atualizacaoEm && (
-                          <span className="mt-0.5 block text-[11px] text-muted-foreground">
-                            {formatDateBR(soData(a.atualizacaoEm))}
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-center text-xs tabular-nums">
-                        {diasAbertos(a)}d
-                      </TableCell>
-                      <TableCell className="text-center text-xs tabular-nums">
-                        {diasSemAtualizacao(a)}d
-                      </TableCell>
-                      <TableCell>
+                      <TableCell onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-center gap-1">
                           <Button
                             variant="ghost"
                             size="icon"
                             className="h-7 w-7"
-                            title="Atualização comercial"
-                            onClick={() => setComercialAlvo(a)}
+                            title="Abrir a atividade"
+                            onClick={() => setDetalhe(a)}
                           >
-                            <MessageSquare className="h-4 w-4" />
+                            <Eye className="h-4 w-4" />
                           </Button>
-                          {podeGerir ? (
-                            <>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-7 w-7"
-                                title="Editar atividade"
-                                onClick={() => {
-                                  setEditando(a);
-                                  setFormAberto(true);
-                                }}
-                              >
-                                <Pencil className="h-4 w-4" />
-                              </Button>
-                              {a.status === "aguardando_aprovacao" && (
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  className="h-7 w-7 text-emerald-600 hover:text-emerald-700"
-                                  title="Aprovar e finalizar"
-                                  onClick={() =>
-                                    void avisar(() => aprovarAtividade(a.id), "Atividade finalizada.")
-                                  }
-                                >
-                                  <CheckCircle2 className="h-4 w-4" />
-                                </Button>
-                              )}
-                            </>
-                          ) : (
-                            a.status === "aberta" && (
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                className="h-7 w-7 text-sky-600 hover:text-sky-700"
-                                title="Marcar como realizado"
-                                onClick={() =>
-                                  void avisar(
-                                    () => marcarAtividadeRealizada(a.id),
-                                    "Atividade enviada para aprovação.",
-                                  )
-                                }
-                              >
-                                <CheckCircle2 className="h-4 w-4" />
-                              </Button>
-                            )
+                          {podeGerir && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7"
+                              title="Editar atividade"
+                              onClick={() => {
+                                setEditando(a);
+                                setFormAberto(true);
+                              }}
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                          )}
+                          {podeGerir && a.status === "aguardando_aprovacao" && (
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-emerald-600 hover:text-emerald-700"
+                              title="Aprovar e finalizar"
+                              onClick={() =>
+                                void avisar(() => aprovarAtividade(a.id), "Atividade finalizada.")
+                              }
+                            >
+                              <CheckCircle2 className="h-4 w-4" />
+                            </Button>
                           )}
                         </div>
                       </TableCell>
@@ -515,7 +502,9 @@ export default function GestaoAtividades() {
 
       <div className="space-y-2 rounded-lg border bg-card p-3 text-xs text-muted-foreground">
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          {(["em_negociacao", "a_vencer", "vencida", "aguardando"] as Situacao[]).map((s) => (
+          {(
+            ["em_negociacao", "a_vencer", "vencida", "devolvida", "aguardando"] as Situacao[]
+          ).map((s) => (
             <span key={s} className="inline-flex items-center gap-1.5">
               <span className={`h-2.5 w-2.5 rounded-full ${SITUACAO[s].ponto}`} />
               <b className="text-foreground">{SITUACAO[s].label}</b>
@@ -525,8 +514,8 @@ export default function GestaoAtividades() {
         </div>
         <p>
           O vendedor registra a <b className="text-foreground">atualização comercial</b> e marca como
-          realizado; o gestor aprova para ir ao histórico. Os dias sem atualização e os dias desde a
-          abertura contam sozinhos, todos os dias.
+          realizado; o gestor comenta, aprova ou devolve a atividade com o motivo. Os dias sem
+          atualização e os dias desde a abertura contam sozinhos, todos os dias.
         </p>
       </div>
 
@@ -536,53 +525,48 @@ export default function GestaoAtividades() {
             <History className="h-4 w-4 text-primary" /> Histórico de atividades
           </CardTitle>
           <CardDescription>
-            Atividades aprovadas pelo gestor — só leitura, com o que ficou combinado na ação.
+            Atividades aprovadas pelo gestor — clique para ver tudo o que ficou registrado.
           </CardDescription>
         </CardHeader>
-        <CardContent className="overflow-x-auto px-0 pb-0">
-          <Table>
+        <CardContent className="px-0 pb-0">
+          <Table className="w-full [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3">
             <TableHeader>
               <TableRow>
                 <TableHead>Cliente</TableHead>
                 <TableHead>Responsável</TableHead>
-                <TableHead>Segmento comercial</TableHead>
-                <TableHead>Abertura</TableHead>
-                <TableHead>Prazo final</TableHead>
                 <TableHead>Finalizada em</TableHead>
-                <TableHead>Ação</TableHead>
-                <TableHead>Última atualização comercial</TableHead>
+                <TableHead className="hidden sm:table-cell">Ação</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
               {finalizadas.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={8} className="py-8 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={4} className="py-8 text-center text-sm text-muted-foreground">
                     Nenhuma atividade finalizada ainda.
                   </TableCell>
                 </TableRow>
               ) : (
                 finalizadas.map((a) => (
-                  <TableRow key={a.id}>
-                    <TableCell className="text-sm font-medium">{a.clienteNome}</TableCell>
-                    <TableCell className="text-xs">{a.responsavel || "—"}</TableCell>
-                    <TableCell className="text-xs">{a.segmentoComercial || "—"}</TableCell>
-                    <TableCell className="whitespace-nowrap text-xs">
-                      {formatDateBR(a.abertura)}
+                  <TableRow
+                    key={a.id}
+                    className="cursor-pointer align-top hover:bg-muted/40"
+                    onClick={() => setDetalhe(a)}
+                  >
+                    <TableCell className="whitespace-normal text-sm font-medium">
+                      {a.clienteNome}
+                      <span className="block text-[11px] font-normal text-muted-foreground">
+                        {a.segmentoComercial || "sem segmento comercial"}
+                      </span>
                     </TableCell>
-                    <TableCell className="whitespace-nowrap text-xs">
-                      {formatDateBR(a.prazoFinal)}
+                    <TableCell className="whitespace-normal text-xs">
+                      {a.responsavel || "—"}
                     </TableCell>
                     <TableCell className="whitespace-nowrap text-xs">
                       {a.finalizadoEm ? formatDateBR(soData(a.finalizadoEm)) : "—"}
                     </TableCell>
-                    <TableCell className="max-w-56 text-xs">
+                    <TableCell className="hidden whitespace-normal text-xs sm:table-cell">
                       <span className="line-clamp-2" title={a.acao}>
                         {a.acao || "—"}
-                      </span>
-                    </TableCell>
-                    <TableCell className="max-w-56 text-xs">
-                      <span className="line-clamp-2" title={a.atualizacaoComercial}>
-                        {a.atualizacaoComercial || "—"}
                       </span>
                     </TableCell>
                   </TableRow>
@@ -597,6 +581,8 @@ export default function GestaoAtividades() {
         open={formAberto}
         atividade={editando}
         clientes={state.clients}
+        podeGerir={podeGerir}
+        responsavelPadrao={user?.fullName ?? ""}
         onClose={() => setFormAberto(false)}
         onSalvar={async (dados, id) => {
           if (id) {
@@ -611,6 +597,9 @@ export default function GestaoAtividades() {
               criadoPor: null,
               finalizadoEm: null,
               aprovadoPor: null,
+              recusadoEm: null,
+              motivoRecusa: null,
+              recusadoPor: null,
             });
             if (erro) return erro;
           }
@@ -633,33 +622,73 @@ export default function GestaoAtividades() {
         }
       />
 
-      <ComercialDialog
-        atividade={comercialAlvo}
-        onClose={() => setComercialAlvo(null)}
-        onSalvar={atualizarComercial}
-        onRealizado={marcarAtividadeRealizada}
-        onAtualizado={async () => {
-          setComercialAlvo(null);
-          await recarregar();
+      <AtividadeDetalheDialog
+        atividade={detalhe}
+        podeGerir={podeGerir}
+        onClose={() => setDetalhe(null)}
+        onEditar={() => {
+          if (!detalhe) return;
+          setEditando(detalhe);
+          setFormAberto(true);
+          setDetalhe(null);
         }}
+        onAtualizarComercial={async (id, texto) => {
+          const erro = await atualizarComercial(id, texto);
+          if (!erro) await recarregarDetalhe(id);
+          return erro;
+        }}
+        onMarcarRealizada={async (id) => {
+          const erro = await marcarAtividadeRealizada(id);
+          if (!erro) await recarregarDetalhe(id);
+          return erro;
+        }}
+        onComentar={async (id, texto) => {
+          const erro = await adicionarComentarioAtividade(id, texto);
+          if (!erro) await recarregarDetalhe(id);
+          return erro;
+        }}
+        onAprovar={async (id) => {
+          const erro = await aprovarAtividade(id);
+          if (!erro) await recarregarDetalhe(id);
+          return erro;
+        }}
+        onRecusar={async (id, motivo) => {
+          const erro = await recusarAtividade(id, motivo);
+          if (!erro) await recarregarDetalhe(id);
+          return erro;
+        }}
+        carregarComentarios={carregarComentariosAtividade}
       />
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/* formulário do gestor (lançar / alterar)                             */
+/* formulário (lançar / alterar)                                       */
 /* ------------------------------------------------------------------ */
 
 type DadosFormulario = Omit<
   Atividade,
-  "id" | "createdAt" | "updatedAt" | "atualizacaoComercial" | "atualizacaoEm" | "status" | "criadoPor" | "finalizadoEm" | "aprovadoPor"
+  | "id"
+  | "createdAt"
+  | "updatedAt"
+  | "atualizacaoComercial"
+  | "atualizacaoEm"
+  | "status"
+  | "criadoPor"
+  | "finalizadoEm"
+  | "aprovadoPor"
+  | "recusadoEm"
+  | "motivoRecusa"
+  | "recusadoPor"
 >;
 
 function AtividadeFormDialog({
   open,
   atividade,
   clientes,
+  podeGerir,
+  responsavelPadrao,
   onClose,
   onSalvar,
   onExcluir,
@@ -667,6 +696,8 @@ function AtividadeFormDialog({
   open: boolean;
   atividade: Atividade | null;
   clientes: Client[];
+  podeGerir: boolean;
+  responsavelPadrao: string;
   onClose: () => void;
   onSalvar: (dados: DadosFormulario, id: string | null) => Promise<string | null>;
   onExcluir?: () => Promise<string | null>;
@@ -700,14 +731,14 @@ function AtividadeFormDialog({
       emSete.setUTCDate(emSete.getUTCDate() + 7);
       setClienteId("__novo__");
       setClienteNome("");
-      setResponsavel("");
+      setResponsavel(responsavelPadrao);
       setSegmento("");
       setCidade("");
       setAbertura(hoje);
       setPrazo(emSete.toISOString().slice(0, 10));
       setAcao("");
     }
-  }, [open, atividade]);
+  }, [open, atividade, responsavelPadrao]);
 
   const clientesOrdenados = useMemo(
     () => [...clientes].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),
@@ -754,7 +785,9 @@ function AtividadeFormDialog({
         <DialogHeader>
           <DialogTitle>{atividade ? "Alterar atividade" : "Nova atividade"}</DialogTitle>
           <DialogDescription>
-            Campos da gestão comercial — somente gerente e coordenador lançam e alteram.
+            {atividade
+              ? "Alteração dos dados da atividade."
+              : "O vendedor também pode lançar atividades; o gestor comenta, aprova ou devolve."}
           </DialogDescription>
         </DialogHeader>
 
@@ -846,7 +879,7 @@ function AtividadeFormDialog({
 
         <DialogFooter className="gap-2 sm:justify-between">
           <div>
-            {onExcluir && (
+            {onExcluir && podeGerir && (
               <Button
                 variant="ghost"
                 className="text-destructive hover:text-destructive"
@@ -871,74 +904,143 @@ function AtividadeFormDialog({
 }
 
 /* ------------------------------------------------------------------ */
-/* atualização comercial (vendedor)                                    */
+/* janela da atividade: tudo o que foi registrado                      */
 /* ------------------------------------------------------------------ */
 
-function ComercialDialog({
+function AtividadeDetalheDialog({
   atividade,
+  podeGerir,
   onClose,
-  onSalvar,
-  onRealizado,
-  onAtualizado,
+  onEditar,
+  onAtualizarComercial,
+  onMarcarRealizada,
+  onComentar,
+  onAprovar,
+  onRecusar,
+  carregarComentarios,
 }: {
   atividade: Atividade | null;
+  podeGerir: boolean;
   onClose: () => void;
-  onSalvar: (id: string, texto: string) => Promise<string | null>;
-  onRealizado: (id: string) => Promise<string | null>;
-  onAtualizado: () => Promise<void>;
+  onEditar: () => void;
+  onAtualizarComercial: (id: string, texto: string) => Promise<string | null>;
+  onMarcarRealizada: (id: string) => Promise<string | null>;
+  onComentar: (id: string, texto: string) => Promise<string | null>;
+  onAprovar: (id: string) => Promise<string | null>;
+  onRecusar: (id: string, motivo: string) => Promise<string | null>;
+  carregarComentarios: (atividadeId: string) => Promise<AtividadeComentario[]>;
 }) {
-  const [texto, setTexto] = useState("");
+  const [comentarios, setComentarios] = useState<AtividadeComentario[]>([]);
+  const [carregandoComentarios, setCarregandoComentarios] = useState(false);
+  const [textoComercial, setTextoComercial] = useState("");
+  const [textoGestor, setTextoGestor] = useState("");
   const [erro, setErro] = useState<string | null>(null);
-  const [salvando, setSalvando] = useState(false);
+  const [emAcao, setEmAcao] = useState<string | null>(null);
+
+  const id = atividade?.id ?? null;
 
   useEffect(() => {
-    setTexto(atividade?.atualizacaoComercial ?? "");
+    setTextoComercial(atividade?.atualizacaoComercial ?? "");
+    setTextoGestor("");
     setErro(null);
-  }, [atividade]);
+  }, [id, atividade?.atualizacaoComercial]);
+
+  const recarregarComentarios = useCallback(async () => {
+    if (!id) {
+      setComentarios([]);
+      return;
+    }
+    setCarregandoComentarios(true);
+    const lista = await carregarComentarios(id);
+    setComentarios(lista);
+    setCarregandoComentarios(false);
+  }, [id, carregarComentarios]);
+
+  useEffect(() => {
+    void recarregarComentarios();
+  }, [recarregarComentarios]);
 
   if (!atividade) return null;
-  const s = situacaoDa(atividade);
 
-  const salvar = async () => {
-    if (!texto.trim()) {
+  const s = situacaoDa(atividade);
+  const encerrada = atividade.status === "finalizada";
+
+  const executar = async (chave: string, acao: () => Promise<string | null>, limpar?: () => void) => {
+    setErro(null);
+    setEmAcao(chave);
+    const resultado = await acao();
+    setEmAcao(null);
+    if (resultado) {
+      setErro(resultado);
+      return false;
+    }
+    limpar?.();
+    await recarregarComentarios();
+    return true;
+  };
+
+  const salvarComercial = async () => {
+    if (!textoComercial.trim()) {
       setErro("Escreva a atualização comercial.");
       return;
     }
-    setSalvando(true);
-    const erro = await onSalvar(atividade.id, texto.trim());
-    setSalvando(false);
-    if (erro) {
-      setErro(erro);
-      return;
-    }
-    await onAtualizado();
+    await executar("comercial", () => onAtualizarComercial(atividade.id, textoComercial.trim()));
   };
 
-  const realizado = async () => {
-    setSalvando(true);
-    const erro = await onRealizado(atividade.id);
-    setSalvando(false);
-    if (erro) {
-      setErro(erro);
+  const comentar = async () => {
+    if (!textoGestor.trim()) {
+      setErro("Escreva o comentário antes de enviar.");
       return;
     }
-    await onAtualizado();
+    await executar(
+      "comentar",
+      () => onComentar(atividade.id, textoGestor.trim()),
+      () => setTextoGestor(""),
+    );
   };
+
+  const recusar = async () => {
+    if (!textoGestor.trim()) {
+      setErro("Escreva o motivo da devolução para o vendedor.");
+      return;
+    }
+    await executar(
+      "recusar",
+      () => onRecusar(atividade.id, textoGestor.trim()),
+      () => setTextoGestor(""),
+    );
+  };
+
+  const ocupado = emAcao !== null;
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
-      <DialogContent className="max-h-[calc(100dvh-2.5rem)] max-w-xl overflow-y-auto">
+      <DialogContent className="max-h-[calc(100dvh-2.5rem)] max-w-2xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Atualização comercial</DialogTitle>
+          <DialogTitle className="flex flex-wrap items-center gap-2">
+            {atividade.clienteNome}
+            <span className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${SITUACAO[s].badge}`}>
+              {SITUACAO[s].label}
+            </span>
+          </DialogTitle>
           <DialogDescription>
-            {atividade.clienteNome} · {atividade.responsavel || "sem responsável"}
+            {[atividade.responsavel || "sem responsável", atividade.segmentoComercial, atividade.cidade]
+              .filter(Boolean)
+              .join(" · ")}
           </DialogDescription>
         </DialogHeader>
 
+        {atividade.recusadoEm && !encerrada && (
+          <div className="rounded-md border border-orange-500/40 bg-orange-500/10 px-3 py-2 text-xs text-orange-800 dark:text-orange-300">
+            <b>Devolvida ao vendedor</b> em {dataHora(atividade.recusadoEm)}
+            {atividade.motivoRecusa ? `: ${atividade.motivoRecusa}` : "."}
+          </div>
+        )}
+
         <div className="grid gap-2 text-xs sm:grid-cols-2">
           <div className="rounded-md bg-secondary/50 px-3 py-2">
-            <span className="block text-muted-foreground">Situação</span>
-            <span className={`font-semibold ${SITUACAO[s].numero}`}>{SITUACAO[s].label}</span>
+            <span className="block text-muted-foreground">Abertura</span>
+            <span className="font-semibold">{formatDateBR(atividade.abertura)}</span>
           </div>
           <div className="rounded-md bg-secondary/50 px-3 py-2">
             <span className="block text-muted-foreground">Prazo final</span>
@@ -952,20 +1054,110 @@ function ComercialDialog({
             <span className="block text-muted-foreground">Dias sem atualização</span>
             <span className="font-semibold">{diasSemAtualizacao(atividade)} dia(s)</span>
           </div>
+          <div className="rounded-md bg-secondary/50 px-3 py-2">
+            <span className="block text-muted-foreground">Atualização do vendedor</span>
+            <span className="font-semibold">
+              {atividade.atualizacaoEm ? dataHora(atividade.atualizacaoEm) : "sem atualização"}
+            </span>
+          </div>
+          <div className="rounded-md bg-secondary/50 px-3 py-2">
+            <span className="block text-muted-foreground">
+              {encerrada ? "Finalizada em" : "Lançada em"}
+            </span>
+            <span className="font-semibold">
+              {encerrada
+                ? dataHora(atividade.finalizadoEm)
+                : dataHora(atividade.createdAt)}
+            </span>
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <Label className="text-xs">Ação</Label>
+          <p className="whitespace-pre-wrap rounded-md border bg-card px-3 py-2 text-sm">
+            {atividade.acao || "Sem ação descrita."}
+          </p>
+        </div>
+
+        <div className="space-y-1">
+          <Label className="text-xs">Atualização comercial do vendedor</Label>
+          {podeGerir ? (
+            <p className="whitespace-pre-wrap rounded-md border bg-card px-3 py-2 text-sm">
+              {atividade.atualizacaoComercial || "O vendedor ainda não registrou a atualização."}
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              <Textarea
+                value={textoComercial}
+                onChange={(e) => setTextoComercial(e.target.value)}
+                rows={4}
+                placeholder="Ex.: Cliente pediu retorno na sexta; proposta enviada; aguardando aprovação do comprador…"
+                disabled={encerrada || ocupado}
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Cada atualização reinicia a contagem de dias sem atualização.
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="space-y-1.5">
-          <Label className="text-xs">O que o comercial atualizou</Label>
-          <Textarea
-            value={texto}
-            onChange={(e) => setTexto(e.target.value)}
-            rows={4}
-            placeholder="Ex.: Cliente pediu retorno na sexta; proposta enviada; aguardando aprovação do comprador…"
-          />
-          <p className="text-[11px] text-muted-foreground">
-            Cada atualização reinicia a contagem de dias sem atualização.
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <Label className="flex items-center gap-1.5 text-xs">
+              <MessageSquare className="h-3.5 w-3.5 text-primary" /> Comentários do gestor
+            </Label>
+            {carregandoComentarios && (
+              <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+            )}
+          </div>
+          {comentarios.length === 0 ? (
+            <p className="rounded-md border bg-card px-3 py-2 text-xs text-muted-foreground">
+              Nenhum comentário do gestor nesta atividade.
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              {comentarios.map((c) => (
+                <div
+                  key={c.id}
+                  className={`rounded-md border px-3 py-2 text-xs ${
+                    c.tipo === "recusa"
+                      ? "border-orange-500/40 bg-orange-500/10"
+                      : "bg-card"
+                  }`}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span>
+                      {c.autorNome || "Gestor"}
+                      {c.tipo === "recusa" && (
+                        <Badge variant="outline" className="ml-2 border-orange-500/50 text-orange-700 dark:text-orange-300">
+                          devolução
+                        </Badge>
+                      )}
+                    </span>
+                    <span>{dataHora(c.createdAt)}</span>
+                  </div>
+                  <p className="mt-1 whitespace-pre-wrap text-foreground">{c.texto}</p>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
+
+        {podeGerir && !encerrada && (
+          <div className="space-y-1.5">
+            <Label className="text-xs">Novo comentário do gestor</Label>
+            <Textarea
+              value={textoGestor}
+              onChange={(e) => setTextoGestor(e.target.value)}
+              rows={3}
+              placeholder="Comentário para o vendedor. Na devolução, este texto é o motivo."
+              disabled={ocupado}
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Pode comentar quantas vezes precisar — cada comentário fica registrado com data e hora.
+            </p>
+          </div>
+        )}
 
         {erro && (
           <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{erro}</p>
@@ -975,15 +1167,80 @@ function ComercialDialog({
           <Button variant="outline" onClick={onClose}>
             Fechar
           </Button>
-          <div className="flex flex-wrap gap-2">
-            {atividade.status === "aberta" && (
-              <Button variant="secondary" onClick={() => void realizado()} disabled={salvando}>
-                <CheckCircle2 className="mr-1.5 h-4 w-4" /> Marcar como realizado
-              </Button>
+          <div className="flex flex-wrap justify-end gap-2">
+            {podeGerir ? (
+              <>
+                {!encerrada && (
+                  <Button onClick={() => void comentar()} disabled={ocupado}>
+                    {emAcao === "comentar" ? (
+                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    ) : (
+                      <MessageSquare className="mr-1.5 h-4 w-4" />
+                    )}
+                    Adicionar comentário
+                  </Button>
+                )}
+                {!encerrada && (
+                  <Button
+                    variant="outline"
+                    className="text-orange-700 hover:text-orange-800 dark:text-orange-300"
+                    onClick={() => void recusar()}
+                    disabled={ocupado}
+                  >
+                    {emAcao === "recusar" ? (
+                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    ) : (
+                      <Undo2 className="mr-1.5 h-4 w-4" />
+                    )}
+                    Recusar e devolver
+                  </Button>
+                )}
+                {!encerrada && (
+                  <Button
+                    className="bg-emerald-600 text-white hover:bg-emerald-700"
+                    onClick={() => void executar("aprovar", () => onAprovar(atividade.id))}
+                    disabled={ocupado}
+                  >
+                    {emAcao === "aprovar" ? (
+                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="mr-1.5 h-4 w-4" />
+                    )}
+                    Aprovar e finalizar
+                  </Button>
+                )}
+                {!encerrada && (
+                  <Button variant="secondary" onClick={onEditar} disabled={ocupado}>
+                    <Pencil className="mr-1.5 h-4 w-4" /> Editar atividade
+                  </Button>
+                )}
+              </>
+            ) : (
+              <>
+                {atividade.status === "aberta" && (
+                  <Button
+                    variant="secondary"
+                    onClick={() => void executar("realizado", () => onMarcarRealizada(atividade.id))}
+                    disabled={ocupado}
+                  >
+                    {emAcao === "realizado" ? (
+                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    ) : (
+                      <CheckCircle2 className="mr-1.5 h-4 w-4" />
+                    )}
+                    Marcar como realizado
+                  </Button>
+                )}
+                {!encerrada && (
+                  <Button onClick={() => void salvarComercial()} disabled={ocupado}>
+                    {emAcao === "comercial" ? (
+                      <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />
+                    ) : null}
+                    Salvar atualização
+                  </Button>
+                )}
+              </>
             )}
-            <Button onClick={() => void salvar()} disabled={salvando}>
-              {salvando && <Loader2 className="mr-1.5 h-4 w-4 animate-spin" />} Salvar atualização
-            </Button>
           </div>
         </DialogFooter>
       </DialogContent>

@@ -349,8 +349,25 @@ export interface Atividade {
   /** data/hora da aprovação final (ISO) */
   finalizadoEm: string | null;
   aprovadoPor: string | null;
+  /** data/hora em que o gestor devolveu a atividade ao vendedor (ISO) */
+  recusadoEm?: string | null;
+  /** motivo escrito pelo gestor ao devolver a atividade */
+  motivoRecusa?: string | null;
+  recusadoPor?: string | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** comentário do gestor na atividade (fica no histórico da atividade) */
+export interface AtividadeComentario {
+  id: string;
+  atividadeId: string;
+  autorId: string | null;
+  autorNome: string;
+  /** "comentario" no dia a dia; "recusa" quando devolve a atividade ao vendedor */
+  tipo: "comentario" | "recusa";
+  texto: string;
+  createdAt: string;
 }
 
 /** cadência de troca de um cliente: média de dias entre coletas (planilha de cadência) */

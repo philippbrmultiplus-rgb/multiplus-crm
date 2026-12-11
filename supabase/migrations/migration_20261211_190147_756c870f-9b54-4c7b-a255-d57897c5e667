@@ -1,0 +1,36 @@
+alter table public.atividades add column if not exists recusado_em timestamptz;
+alter table public.atividades add column if not exists motivo_recusa text;
+alter table public.atividades add column if not exists recusado_por uuid;
+
+create table if not exists public.atividade_comentarios (
+  id text primary key default (gen_random_uuid())::text,
+  atividade_id text not null references public.atividades(id) on delete cascade,
+  autor_id uuid,
+  autor_nome text not null default '',
+  tipo text not null default 'comentario',
+  texto text not null default '',
+  created_at timestamptz not null default now()
+);
+
+create index if not exists atividade_comentarios_atividade_idx
+  on public.atividade_comentarios (atividade_id, created_at);
+
+alter table public.atividade_comentarios enable row level security;
+
+drop policy if exists atividade_comentarios_select on public.atividade_comentarios;
+create policy atividade_comentarios_select on public.atividade_comentarios
+  for select to authenticated using (true);
+
+drop policy if exists atividade_comentarios_insert on public.atividade_comentarios;
+create policy atividade_comentarios_insert on public.atividade_comentarios
+  for insert to authenticated
+  with check (pode_gerir_atividades() or autor_id = auth.uid());
+
+drop policy if exists atividade_comentarios_delete on public.atividade_comentarios;
+create policy atividade_comentarios_delete on public.atividade_comentarios
+  for delete to authenticated using (pode_gerir_atividades());
+
+drop policy if exists atividades_insert on public.atividades;
+create policy atividades_insert on public.atividades
+  for insert to authenticated
+  with check (pode_gerir_atividades() or not is_leitor_apenas());
