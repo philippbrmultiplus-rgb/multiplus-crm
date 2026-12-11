@@ -45,6 +45,8 @@ export interface Client {
   lastVisitAt?: string | null;
   /** cliente marcado como prospecção (novo cliente em negociação) */
   isProspecao: boolean;
+  /** não listar como cliente novo na apresentação mensal */
+  excluirNovos?: boolean | null;
   /** data (yyyy-mm-dd) agendada para visitar este cliente */
   visitaAgendada?: string | null;
   /** telefone/whatsapp de contato */

@@ -1205,6 +1205,7 @@ function EditClientDialog({
   const [contato, setContato] = useState(client?.contato ?? "");
   const [active, setActive] = useState(client?.active ?? true);
   const [isProsp, setIsProsp] = useState(client?.isProspecao ?? false);
+  const [excluirNovos, setExcluirNovos] = useState(client?.excluirNovos ?? false);
   const [lat, setLat] = useState<number | null>(client?.lat ?? null);
   const [lng, setLng] = useState<number | null>(client?.lng ?? null);
 
@@ -1434,6 +1435,7 @@ function EditClientDialog({
         contato: contato.trim() || null,
         active,
         isProspecao: isProsp,
+        excluirNovos,
         lat,
         lng,
         geocodeStatus: lat != null ? "ok" : client.geocodeStatus,
@@ -1577,6 +1579,10 @@ function EditClientDialog({
           <div className="flex items-center gap-2 sm:col-span-2">
             <Switch checked={isProsp} onCheckedChange={setIsProsp} />
             <Label>Prospecção (novo cliente em negociação)</Label>
+          </div>
+          <div className="flex items-center gap-2 sm:col-span-2">
+            <Switch checked={excluirNovos} onCheckedChange={setExcluirNovos} />
+            <Label>Não listar como cliente novo na apresentação</Label>
           </div>
         </div>
         <div className="rounded-lg border p-3">

@@ -1,0 +1,5 @@
+alter table public.clients add column if not exists excluir_novos boolean not null default false;
+
+comment on column public.clients.excluir_novos is 'Não listar este cliente como cliente novo na apresentação mensal';
+
+update public.clients set excluir_novos = true where id = 'cli-179';

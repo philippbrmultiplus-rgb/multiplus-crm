@@ -3889,6 +3889,7 @@ export type Database = {
           email: string | null
           equipamento: string | null
           equipamentos_qtd: number | null
+          excluir_novos: boolean
           forma_pagamento: string | null
           freq_month: number | null
           geo_aproximado: boolean
@@ -3935,6 +3936,7 @@ export type Database = {
           email?: string | null
           equipamento?: string | null
           equipamentos_qtd?: number | null
+          excluir_novos?: boolean
           forma_pagamento?: string | null
           freq_month?: number | null
           geo_aproximado?: boolean
@@ -3981,6 +3983,7 @@ export type Database = {
           email?: string | null
           equipamento?: string | null
           equipamentos_qtd?: number | null
+          excluir_novos?: boolean
           forma_pagamento?: string | null
           freq_month?: number | null
           geo_aproximado?: boolean

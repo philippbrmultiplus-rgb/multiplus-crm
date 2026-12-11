@@ -608,9 +608,15 @@ export function construirApresentacao(state: AppState, mes: string): Apresentaca
     if (!atual || v.month < atual) primeiroMesDoCliente.set(v.clientId, v.month);
   }
 
+  // clientes marcados no cadastro para não aparecerem como novos na apresentação
+  const excluidosDosNovos = new Set(
+    state.clients.filter((c) => c.excluirNovos).map((c) => c.id),
+  );
+
   const novos: ClienteVolume[] = linhasDoCliente
     .filter((l) => {
       if (l.excecao) return false;
+      if (excluidosDosNovos.has(l.chave)) return false;
       if ((l.valores.get(alvo) ?? 0) <= 0) return false;
       const primeiro = l.chave.startsWith("sem:")
         ? [...l.valores.keys()].sort()[0]
