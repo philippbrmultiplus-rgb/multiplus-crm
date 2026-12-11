@@ -344,6 +344,8 @@ export interface Atividade {
   atualizacaoComercial: string;
   /** data/hora da última atualização comercial (ISO) */
   atualizacaoEm: string | null;
+  /** nome de quem escreveu a última atualização comercial */
+  atualizacaoAutor?: string | null;
   status: AtividadeStatus;
   criadoPor: string | null;
   /** data/hora da aprovação final (ISO) */

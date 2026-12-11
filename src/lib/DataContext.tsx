@@ -303,6 +303,7 @@ function atividadeFromRow(r: Record<string, any>): Atividade {
     acao: String(r.acao ?? ""),
     atualizacaoComercial: String(r.atualizacao_comercial ?? ""),
     atualizacaoEm: r.atualizacao_em ? String(r.atualizacao_em) : null,
+    atualizacaoAutor: r.atualizacao_autor ?? null,
     status: (r.status as AtividadeStatus) ?? "aberta",
     criadoPor: r.criado_por ?? null,
     finalizadoEm: r.finalizado_em ? String(r.finalizado_em) : null,
@@ -2558,6 +2559,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
         prazo_final: dados.prazoFinal,
         acao: dados.acao,
         atualizacao_comercial: dados.atualizacaoComercial,
+        atualizacao_em: dados.atualizacaoEm ?? null,
+        atualizacao_autor: dados.atualizacaoAutor ?? null,
         status: dados.status,
         criado_por: uidRef.current,
       });
@@ -2579,6 +2582,8 @@ export function DataProvider({ children }: { children: ReactNode }) {
       if (patch.acao !== undefined) linha.acao = patch.acao;
       if (patch.atualizacaoComercial !== undefined)
         linha.atualizacao_comercial = patch.atualizacaoComercial;
+      if (patch.atualizacaoEm !== undefined) linha.atualizacao_em = patch.atualizacaoEm;
+      if (patch.atualizacaoAutor !== undefined) linha.atualizacao_autor = patch.atualizacaoAutor;
       if (patch.status !== undefined) linha.status = patch.status;
       const { error } = await supabase.from("atividades").update(linha).eq("id", id);
       return error ? error.message : null;
@@ -2594,6 +2599,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       .update({
         atualizacao_comercial: texto,
         atualizacao_em: agora,
+        atualizacao_autor: user?.fullName ?? null,
         // a atualização do vendedor responde à devolução do gestor
         recusado_em: null,
         motivo_recusa: null,
@@ -2602,7 +2608,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       })
       .eq("id", id);
     return error ? error.message : null;
-  }, []);
+  }, [user?.fullName]);
 
   const marcarAtividadeRealizada = useCallback(async (id: string) => {
     if (!uidRef.current) return "Faça login para concluir a atividade.";

@@ -102,7 +102,7 @@ const SITUACAO: Record<
     ponto: "bg-orange-500",
   },
   aguardando: {
-    label: "Aguardando aprovação",
+    label: "Realizado — aguardando aprovação",
     descricao: "marcada como realizado pelo vendedor",
     badge: "bg-sky-500/15 text-sky-700 dark:text-sky-400",
     numero: "text-sky-600 dark:text-sky-400",
@@ -144,6 +144,11 @@ function situacaoDa(atividade: Atividade): Situacao {
 
 function diasAbertos(atividade: Atividade): number {
   return Math.max(0, diasEntre(atividade.abertura, hojeIso()));
+}
+
+/** dias que faltam para o prazo (negativo = já passou) */
+function diasAtePrazo(atividade: Atividade): number {
+  return diasEntre(hojeIso(), atividade.prazoFinal);
 }
 
 function diasSemAtualizacao(atividade: Atividade): number {
@@ -415,7 +420,7 @@ export default function GestaoAtividades() {
                 </SelectContent>
               </Select>
               <Select value={filtroResponsavel} onValueChange={setFiltroResponsavel}>
-                <SelectTrigger className="h-9 w-40">
+                <SelectTrigger className="h-9 w-48">
                   <SelectValue placeholder="Todos os responsáveis" />
                 </SelectTrigger>
                 <SelectContent>
@@ -457,15 +462,25 @@ export default function GestaoAtividades() {
           </div>
         </CardHeader>
         <CardContent className="px-0 pb-0">
-          <Table className="w-full [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3">
+          <Table className="w-full [&_td]:border-r [&_td]:border-border/50 [&_td:last-child]:border-r-0 [&_td]:px-3 [&_td]:py-2.5 [&_th]:border-r [&_th]:border-primary-foreground/25 [&_th:last-child]:border-r-0 [&_th]:px-3">
             <TableHeader>
               <TableRow className="bg-primary hover:bg-primary">
-                {["Cliente", "Situação", "Prazo final", "Atualização", "Ações"].map((titulo, i) => (
+                {[
+                  "Responsável",
+                  "Cliente",
+                  "Segmento comercial",
+                  "Cidade",
+                  "Abertura",
+                  "Prazo final",
+                  "Status",
+                  "Ação",
+                  "Atualização comercial",
+                  "Dias s/ atualiz.",
+                  "Ações",
+                ].map((titulo) => (
                   <TableHead
-                    key={titulo || "acoes"}
-                    className={`text-[11px] font-semibold uppercase tracking-wide text-primary-foreground ${
-                      i === 3 ? "hidden sm:table-cell" : ""
-                    }`}
+                    key={titulo}
+                    className="text-[10px] font-semibold uppercase leading-tight tracking-wide text-primary-foreground"
                   >
                     {titulo}
                   </TableHead>
@@ -475,7 +490,7 @@ export default function GestaoAtividades() {
             <TableBody>
               {filtradas.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="py-10 text-center text-sm text-muted-foreground">
+                  <TableCell colSpan={11} className="py-10 text-center text-sm text-muted-foreground">
                     {carregando
                       ? "Carregando atividades…"
                       : "Nenhuma atividade com esses filtros. Ajuste a busca ou use “Nova atividade”."}
@@ -484,43 +499,69 @@ export default function GestaoAtividades() {
               ) : (
                 filtradas.map((a) => {
                   const s = situacaoDa(a);
+                  const faltam = diasAtePrazo(a);
                   return (
                     <TableRow
                       key={a.id}
                       className="cursor-pointer align-top odd:bg-muted/20 hover:bg-muted/40"
                       onClick={() => setDetalhe(a)}
                     >
-                      <TableCell className="whitespace-normal">
-                        <span className="block font-medium leading-tight">{a.clienteNome}</span>
-                        <span className="block text-[11px] text-muted-foreground">
-                          {[a.responsavel, a.cidade].filter(Boolean).join(" · ") ||
-                            "sem responsável"}
-                        </span>
-                        <span
-                          className="mt-0.5 line-clamp-1 block text-[11px] text-muted-foreground"
-                          title={a.acao}
-                        >
-                          {a.acao || "sem ação descrita"}
-                        </span>
+                      <TableCell className="whitespace-normal text-xs font-medium">
+                        {a.responsavel || "—"}
                       </TableCell>
-                      <TableCell className="whitespace-normal">
-                        <span
-                          className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-semibold ${SITUACAO[s].badge}`}
-                        >
-                          {SITUACAO[s].label}
-                        </span>
-                        <span className="mt-1 block text-[11px] text-muted-foreground">
-                          {diasAbertos(a)}d desde a abertura
+                      <TableCell className="whitespace-normal text-xs">
+                        <span className="font-medium">{a.clienteNome}</span>
+                        {!a.clientId && (
+                          <span className="ml-1.5 inline-flex rounded-full border bg-muted px-1.5 py-0.5 align-middle text-[9px] font-medium text-muted-foreground">
+                            novo
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-normal text-xs">
+                        {a.segmentoComercial || "—"}
+                      </TableCell>
+                      <TableCell className="whitespace-normal text-xs">{a.cidade || "—"}</TableCell>
+                      <TableCell className="whitespace-nowrap text-xs">
+                        {formatDateBR(a.abertura)}
+                        <span className="block text-[11px] text-muted-foreground">
+                          {diasAbertos(a)} {diasAbertos(a) === 1 ? "dia" : "dias"}
                         </span>
                       </TableCell>
                       <TableCell className="whitespace-nowrap text-xs">
                         {formatDateBR(a.prazoFinal)}
-                      </TableCell>
-                      <TableCell className="hidden text-xs sm:table-cell">
-                        {a.atualizacaoEm ? formatDateBR(soData(a.atualizacaoEm)) : "—"}
                         <span className="block text-[11px] text-muted-foreground">
-                          {diasSemAtualizacao(a)}d sem atualização
+                          {faltam < 0
+                            ? `atrasado ${Math.abs(faltam)}d`
+                            : faltam === 0
+                              ? "vence hoje"
+                              : `faltam ${faltam}d`}
                         </span>
+                      </TableCell>
+                      <TableCell className="whitespace-normal">
+                        <span
+                          className={`inline-flex max-w-36 rounded-full px-2 py-0.5 text-center text-[11px] font-semibold leading-tight ${SITUACAO[s].badge}`}
+                        >
+                          {SITUACAO[s].label}
+                        </span>
+                      </TableCell>
+                      <TableCell className="max-w-40 whitespace-normal text-xs">
+                        <span className="line-clamp-3" title={a.acao}>
+                          {a.acao || "—"}
+                        </span>
+                      </TableCell>
+                      <TableCell className="max-w-56 whitespace-normal text-xs">
+                        <span className="line-clamp-3" title={a.atualizacaoComercial}>
+                          {a.atualizacaoComercial || "—"}
+                        </span>
+                        {a.atualizacaoEm && (
+                          <span className="mt-0.5 block text-[11px] text-muted-foreground">
+                            {a.atualizacaoAutor || a.responsavel || "—"} ·{" "}
+                            {formatDateBR(soData(a.atualizacaoEm))}
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-center text-xs tabular-nums">
+                        {diasSemAtualizacao(a)}
                       </TableCell>
                       <TableCell onClick={(e) => e.stopPropagation()} className="align-top">
                         <div className="grid w-fit grid-cols-2 gap-1.5">
@@ -673,6 +714,7 @@ export default function GestaoAtividades() {
         clientes={state.clients}
         podeGerir={podeGerir}
         responsavelPadrao={user?.fullName ?? ""}
+        autorPadrao={user?.fullName ?? ""}
         prefill={prefill}
         onClose={() => setFormAberto(false)}
         onSalvar={async (dados, id) => {
@@ -682,9 +724,6 @@ export default function GestaoAtividades() {
           } else {
             const erro = await criarAtividade({
               ...dados,
-              atualizacaoComercial: "",
-              atualizacaoEm: null,
-              status: "aberta",
               criadoPor: null,
               finalizadoEm: null,
               aprovadoPor: null,
@@ -787,9 +826,6 @@ type DadosFormulario = Omit<
   | "id"
   | "createdAt"
   | "updatedAt"
-  | "atualizacaoComercial"
-  | "atualizacaoEm"
-  | "status"
   | "criadoPor"
   | "finalizadoEm"
   | "aprovadoPor"
@@ -804,6 +840,7 @@ function AtividadeFormDialog({
   clientes,
   podeGerir,
   responsavelPadrao,
+  autorPadrao,
   prefill,
   onClose,
   onSalvar,
@@ -814,6 +851,7 @@ function AtividadeFormDialog({
   clientes: Client[];
   podeGerir: boolean;
   responsavelPadrao: string;
+  autorPadrao: string;
   prefill?: {
     clientId: string | null;
     clienteNome: string;
@@ -832,6 +870,8 @@ function AtividadeFormDialog({
   const [abertura, setAbertura] = useState(hojeIso());
   const [prazo, setPrazo] = useState("");
   const [acao, setAcao] = useState("");
+  const [status, setStatus] = useState<Atividade["status"]>("aberta");
+  const [atualizacao, setAtualizacao] = useState("");
   const [erro, setErro] = useState<string | null>(null);
   const [salvando, setSalvando] = useState(false);
 
@@ -847,6 +887,8 @@ function AtividadeFormDialog({
       setAbertura(atividade.abertura);
       setPrazo(atividade.prazoFinal);
       setAcao(atividade.acao);
+      setStatus(atividade.status);
+      setAtualizacao(atividade.atualizacaoComercial);
     } else {
       const hoje = hojeIso();
       const emSete = new Date(`${hoje}T00:00:00Z`);
@@ -859,6 +901,8 @@ function AtividadeFormDialog({
       setAbertura(hoje);
       setPrazo(emSete.toISOString().slice(0, 10));
       setAcao("");
+      setStatus("aberta");
+      setAtualizacao("");
     }
   }, [open, atividade, responsavelPadrao, prefill]);
 
@@ -884,6 +928,10 @@ function AtividadeFormDialog({
     if (!prazo) return setErro("Informe o prazo final.");
     if (prazo < abertura) return setErro("O prazo final não pode ser antes da abertura.");
     setSalvando(true);
+    const textoAtualizacao = atualizacao.trim();
+    const original = atividade?.atualizacaoComercial ?? "";
+    const mudou = textoAtualizacao !== original;
+    const agora = new Date().toISOString();
     const erro = await onSalvar(
       {
         clientId: clienteId === "__novo__" ? null : clienteId,
@@ -894,6 +942,18 @@ function AtividadeFormDialog({
         abertura,
         prazoFinal: prazo,
         acao: acao.trim(),
+        atualizacaoComercial: textoAtualizacao,
+        atualizacaoEm: textoAtualizacao
+          ? mudou
+            ? agora
+            : (atividade?.atualizacaoEm ?? agora)
+          : null,
+        atualizacaoAutor: textoAtualizacao
+          ? mudou
+            ? autorPadrao
+            : (atividade?.atualizacaoAutor ?? autorPadrao)
+          : null,
+        status: podeGerir ? status : (atividade?.status ?? "aberta"),
       },
       atividade?.id ?? null,
     );
@@ -984,6 +1044,43 @@ function AtividadeFormDialog({
               placeholder="O que precisa ser feito nesta atividade"
               rows={3}
             />
+          </div>
+
+          {podeGerir && (
+            <div className="space-y-1.5">
+              <Label className="text-xs">Status</Label>
+              <Select
+                value={status}
+                onValueChange={(v) => setStatus(v as Atividade["status"])}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="aberta">Em andamento</SelectItem>
+                  <SelectItem value="aguardando_aprovacao">
+                    Realizado — aguardando aprovação
+                  </SelectItem>
+                </SelectContent>
+              </Select>
+              <p className="text-[11px] text-muted-foreground">
+                A finalização é feita pelo botão de aprovar.
+              </p>
+            </div>
+          )}
+
+          <div className="space-y-1.5 sm:col-span-2">
+            <Label className="text-xs">Atualização comercial</Label>
+            <Textarea
+              value={atualizacao}
+              onChange={(e) => setAtualizacao(e.target.value)}
+              placeholder="Ex.: cliente pediu retorno na sexta; proposta enviada; aguardando aprovação do comprador…"
+              rows={3}
+            />
+            <p className="text-[11px] text-muted-foreground">
+              Pode ser registrada já no lançamento — o vendedor também atualiza pela janela da
+              atividade.
+            </p>
           </div>
 
           {atividade && (

@@ -3483,6 +3483,7 @@ export type Database = {
           abertura: string
           acao: string
           aprovado_por: string | null
+          atualizacao_autor: string | null
           atualizacao_comercial: string
           atualizacao_em: string | null
           cidade: string
@@ -3505,6 +3506,7 @@ export type Database = {
           abertura?: string
           acao?: string
           aprovado_por?: string | null
+          atualizacao_autor?: string | null
           atualizacao_comercial?: string
           atualizacao_em?: string | null
           cidade?: string
@@ -3527,6 +3529,7 @@ export type Database = {
           abertura?: string
           acao?: string
           aprovado_por?: string | null
+          atualizacao_autor?: string | null
           atualizacao_comercial?: string
           atualizacao_em?: string | null
           cidade?: string

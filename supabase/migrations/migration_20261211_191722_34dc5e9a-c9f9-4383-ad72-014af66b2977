@@ -1,0 +1,7 @@
+alter table public.atividades add column if not exists atualizacao_autor text;
+
+update public.atividades
+set atualizacao_autor = responsavel
+where atualizacao_autor is null
+  and atualizacao_em is not null
+  and responsavel <> '';
