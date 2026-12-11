@@ -1,17 +1,29 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import {
   CheckCircle2,
   ClipboardCheck,
-  Eye,
   History,
   Loader2,
   Lock,
   MessageSquare,
+  MessageSquarePlus,
   Pencil,
   Plus,
   Trash2,
   Undo2,
 } from "lucide-react";
+import { toast } from "sonner";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -176,10 +188,30 @@ export default function GestaoAtividades() {
   const [filtroCliente, setFiltroCliente] = useState("todos");
   const [filtroResponsavel, setFiltroResponsavel] = useState("todos");
   const [filtroSegmento, setFiltroSegmento] = useState("todos");
-  const [filtroSituacao, setFiltroSituacao] = useState("abertas");
+  const [searchParams] = useSearchParams();
+  const situacoesValidas = ["em_negociacao", "a_vencer", "vencida", "devolvida", "aguardando"];
+  const situacaoDaUrl = searchParams.get("situacao") ?? "";
+  const [filtroSituacao, setFiltroSituacao] = useState(
+    situacoesValidas.includes(situacaoDaUrl) ? situacaoDaUrl : "abertas",
+  );
+
+  // aviso do topo do app leva para /atividades?situacao=aguardando
+  useEffect(() => {
+    const pedida = searchParams.get("situacao") ?? "";
+    if (situacoesValidas.includes(pedida)) setFiltroSituacao(pedida);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- a lista é fixa
+  }, [searchParams]);
   const [formAberto, setFormAberto] = useState(false);
   const [editando, setEditando] = useState<Atividade | null>(null);
   const [detalhe, setDetalhe] = useState<Atividade | null>(null);
+  /** cliente da linha ao lançar outra atividade pelo botão de "+" */
+  const [prefill, setPrefill] = useState<{
+    clientId: string | null;
+    clienteNome: string;
+    cidade: string;
+    segmentoComercial: string;
+  } | null>(null);
+  const [aExcluir, setAExcluir] = useState<Atividade | null>(null);
 
   const recarregar = useCallback(async () => {
     setCarregando(true);
@@ -261,15 +293,53 @@ export default function GestaoAtividades() {
     [abertas, filtroCliente, filtroResponsavel, filtroSegmento, filtroSituacao],
   );
 
-  const avisar = useCallback(
-    async (acao: () => Promise<string | null>, sucesso: string) => {
-      const erro = await acao();
-      if (erro) return erro;
-      await recarregar();
-      return sucesso;
-    },
-    [recarregar],
-  );
+  /** lança outra atividade já com os dados do cliente desta linha */
+  const abrirNovaPara = (a: Atividade) => {
+    setEditando(null);
+    setPrefill({
+      clientId: a.clientId,
+      clienteNome: a.clienteNome,
+      cidade: a.cidade,
+      segmentoComercial: a.segmentoComercial,
+    });
+    setFormAberto(true);
+  };
+
+  /** vendedor: envia a atividade para aprovação */
+  const marcarRealizada = async (a: Atividade) => {
+    const erro = await marcarAtividadeRealizada(a.id);
+    if (erro) {
+      toast.error("Não foi possível marcar como realizada", { description: erro });
+      return;
+    }
+    await recarregar();
+    if (detalhe?.id === a.id) await recarregarDetalhe(a.id);
+    toast.success("Atividade enviada para aprovação.");
+  };
+
+  /** gestor/coordenador: aprova a atividade que o vendedor enviou */
+  const aprovar = async (a: Atividade) => {
+    const erro = await aprovarAtividade(a.id);
+    if (erro) {
+      toast.error("Não foi possível aprovar a atividade", { description: erro });
+      return;
+    }
+    await recarregar();
+    if (detalhe?.id === a.id) await recarregarDetalhe(a.id);
+    toast.success("Atividade finalizada.");
+  };
+
+  const excluir = async (a: Atividade) => {
+    const erro = await excluirAtividade(a.id);
+    if (erro) {
+      toast.error("Não foi possível excluir a atividade", { description: erro });
+      return;
+    }
+    setAExcluir(null);
+    if (detalhe?.id === a.id) setDetalhe(null);
+    await recarregar();
+    toast.success("Atividade excluída.");
+  };
 
   return (
     <div className="space-y-4">
@@ -290,6 +360,7 @@ export default function GestaoAtividades() {
           <Button
             onClick={() => {
               setEditando(null);
+              setPrefill(null);
               setFormAberto(true);
             }}
           >
@@ -389,7 +460,7 @@ export default function GestaoAtividades() {
           <Table className="w-full [&_td]:px-3 [&_td]:py-2.5 [&_th]:px-3">
             <TableHeader>
               <TableRow className="bg-primary hover:bg-primary">
-                {["Cliente", "Situação", "Prazo final", "Atualização", ""].map((titulo, i) => (
+                {["Cliente", "Situação", "Prazo final", "Atualização", "Ações"].map((titulo, i) => (
                   <TableHead
                     key={titulo || "acoes"}
                     className={`text-[11px] font-semibold uppercase tracking-wide text-primary-foreground ${
@@ -451,44 +522,63 @@ export default function GestaoAtividades() {
                           {diasSemAtualizacao(a)}d sem atualização
                         </span>
                       </TableCell>
-                      <TableCell onClick={(e) => e.stopPropagation()}>
-                        <div className="flex items-center gap-1">
+                      <TableCell onClick={(e) => e.stopPropagation()} className="align-top">
+                        <div className="grid w-fit grid-cols-2 gap-1.5">
+                          <Button
+                            variant="secondary"
+                            size="icon"
+                            className="h-8 w-8 rounded-lg"
+                            title="Registrar outra atividade para este cliente"
+                            onClick={() => abrirNovaPara(a)}
+                          >
+                            <MessageSquarePlus className="h-4 w-4" />
+                          </Button>
+                          <Button
+                            variant="secondary"
+                            size="icon"
+                            className="h-8 w-8 rounded-lg"
+                            title={
+                              podeGerir
+                                ? a.status === "aguardando_aprovacao"
+                                  ? "Aprovar e finalizar"
+                                  : "Sem atividade aguardando aprovação"
+                                : a.status === "aberta"
+                                  ? "Marcar como realizada"
+                                  : "Já está aguardando aprovação"
+                            }
+                            disabled={
+                              podeGerir
+                                ? a.status !== "aguardando_aprovacao"
+                                : a.status !== "aberta"
+                            }
+                            onClick={() => void (podeGerir ? aprovar(a) : marcarRealizada(a))}
+                          >
+                            <CheckCircle2 className="h-4 w-4" />
+                          </Button>
                           <Button
                             variant="ghost"
                             size="icon"
-                            className="h-7 w-7"
-                            title="Abrir a atividade"
-                            onClick={() => setDetalhe(a)}
+                            className="h-8 w-8"
+                            title={podeGerir ? "Editar atividade" : "Somente o gestor edita"}
+                            disabled={!podeGerir}
+                            onClick={() => {
+                              setEditando(a);
+                              setPrefill(null);
+                              setFormAberto(true);
+                            }}
                           >
-                            <Eye className="h-4 w-4" />
+                            <Pencil className="h-4 w-4" />
                           </Button>
-                          {podeGerir && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7"
-                              title="Editar atividade"
-                              onClick={() => {
-                                setEditando(a);
-                                setFormAberto(true);
-                              }}
-                            >
-                              <Pencil className="h-4 w-4" />
-                            </Button>
-                          )}
-                          {podeGerir && a.status === "aguardando_aprovacao" && (
-                            <Button
-                              variant="ghost"
-                              size="icon"
-                              className="h-7 w-7 text-emerald-600 hover:text-emerald-700"
-                              title="Aprovar e finalizar"
-                              onClick={() =>
-                                void avisar(() => aprovarAtividade(a.id), "Atividade finalizada.")
-                              }
-                            >
-                              <CheckCircle2 className="h-4 w-4" />
-                            </Button>
-                          )}
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 text-destructive hover:text-destructive"
+                            title={podeGerir ? "Excluir atividade" : "Somente o gestor exclui"}
+                            disabled={!podeGerir}
+                            onClick={() => setAExcluir(a)}
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </Button>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -583,6 +673,7 @@ export default function GestaoAtividades() {
         clientes={state.clients}
         podeGerir={podeGerir}
         responsavelPadrao={user?.fullName ?? ""}
+        prefill={prefill}
         onClose={() => setFormAberto(false)}
         onSalvar={async (dados, id) => {
           if (id) {
@@ -621,6 +712,30 @@ export default function GestaoAtividades() {
             : undefined
         }
       />
+
+      <AlertDialog open={!!aExcluir} onOpenChange={(o) => !o && setAExcluir(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Excluir atividade?</AlertDialogTitle>
+            <AlertDialogDescription>
+              {aExcluir
+                ? `A atividade de "${aExcluir.clienteNome}" será removida definitivamente, junto com os comentários.`
+                : ""}
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancelar</AlertDialogCancel>
+            <AlertDialogAction
+              className="bg-destructive text-white hover:bg-destructive/90"
+              onClick={() => {
+                if (aExcluir) void excluir(aExcluir);
+              }}
+            >
+              Excluir
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
 
       <AtividadeDetalheDialog
         atividade={detalhe}
@@ -689,6 +804,7 @@ function AtividadeFormDialog({
   clientes,
   podeGerir,
   responsavelPadrao,
+  prefill,
   onClose,
   onSalvar,
   onExcluir,
@@ -698,6 +814,12 @@ function AtividadeFormDialog({
   clientes: Client[];
   podeGerir: boolean;
   responsavelPadrao: string;
+  prefill?: {
+    clientId: string | null;
+    clienteNome: string;
+    cidade: string;
+    segmentoComercial: string;
+  } | null;
   onClose: () => void;
   onSalvar: (dados: DadosFormulario, id: string | null) => Promise<string | null>;
   onExcluir?: () => Promise<string | null>;
@@ -729,16 +851,16 @@ function AtividadeFormDialog({
       const hoje = hojeIso();
       const emSete = new Date(`${hoje}T00:00:00Z`);
       emSete.setUTCDate(emSete.getUTCDate() + 7);
-      setClienteId("__novo__");
-      setClienteNome("");
+      setClienteId(prefill?.clientId ?? "__novo__");
+      setClienteNome(prefill?.clienteNome ?? "");
       setResponsavel(responsavelPadrao);
-      setSegmento("");
-      setCidade("");
+      setSegmento(prefill?.segmentoComercial ?? "");
+      setCidade(prefill?.cidade ?? "");
       setAbertura(hoje);
       setPrazo(emSete.toISOString().slice(0, 10));
       setAcao("");
     }
-  }, [open, atividade, responsavelPadrao]);
+  }, [open, atividade, responsavelPadrao, prefill]);
 
   const clientesOrdenados = useMemo(
     () => [...clientes].sort((a, b) => a.name.localeCompare(b.name, "pt-BR")),

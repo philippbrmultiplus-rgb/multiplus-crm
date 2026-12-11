@@ -1,7 +1,8 @@
-import { type ReactNode } from "react";
+import { type ReactNode, useCallback, useEffect, useState } from "react";
 import { Link, Navigate, useLocation } from "react-router-dom";
 import {
   AlertTriangle,
+  ArrowRight,
   BarChart3,
   CalendarDays,
   CalendarRange,
@@ -38,6 +39,7 @@ import {
 } from "@/components/ui/sidebar";
 import { Separator } from "@/components/ui/separator";
 import { useData } from "@/lib/DataContext";
+import { supabase } from "@/integrations/supabase/client";
 import { useIsMobile } from "@/hooks/use-mobile";
 import { AuthScreen } from "./AuthScreen";
 
@@ -128,6 +130,72 @@ function Brand({ nome }: { nome: string }) {
         <div className="text-[11px] text-sidebar-foreground/60">Visitas comerciais</div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Aviso automático para gestor e coordenador: quantas atividades o vendedor enviou
+ * para aprovação. Conta ao abrir, ao trocar de tela e em tempo real (o vendedor
+ * marca como realizado e o aviso aparece sem precisar recarregar).
+ */
+function AtividadesPendentesAviso() {
+  const { role, user } = useData();
+  const location = useLocation();
+  const [total, setTotal] = useState(0);
+  const podeVer = role === "coordenador" || role === "gerente";
+
+  const contar = useCallback(async () => {
+    const { count, error } = await supabase
+      .from("atividades")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "aguardando_aprovacao");
+    if (!error) setTotal(count ?? 0);
+  }, []);
+
+  useEffect(() => {
+    if (!podeVer) {
+      setTotal(0);
+      return;
+    }
+    void contar();
+  }, [podeVer, contar, location.pathname, user?.id]);
+
+  useEffect(() => {
+    if (!podeVer) return;
+    const channel = supabase
+      .channel("atividades-pendentes")
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "atividades" },
+        () => {
+          void contar();
+        },
+      )
+      .subscribe();
+    return () => {
+      void supabase.removeChannel(channel);
+    };
+  }, [podeVer, contar, user?.id]);
+
+  if (!podeVer || total <= 0) return null;
+
+  return (
+    <Link
+      to="/atividades?situacao=aguardando"
+      className="flex flex-wrap items-center gap-2 border-b border-amber-500/50 bg-amber-500/15 px-4 py-2 text-sm text-amber-900 transition-colors hover:bg-amber-500/25 dark:text-amber-200"
+      role="status"
+    >
+      <span className="flex h-6 w-6 items-center justify-center rounded-full bg-amber-500 text-white">
+        <ClipboardCheck className="h-3.5 w-3.5" />
+      </span>
+      <span>
+        <b className="font-semibold">{total}</b>{" "}
+        {total === 1 ? "atividade aguardando" : "atividades aguardando"} aprovação do gestor
+      </span>
+      <span className="ml-auto inline-flex items-center gap-1 rounded-full border border-amber-500/60 px-2.5 py-1 text-[11px] font-semibold">
+        Revisar <ArrowRight className="h-3 w-3" />
+      </span>
+    </Link>
   );
 }
 
@@ -234,6 +302,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             )}
           </div>
         </header>
+        <AtividadesPendentesAviso />
         <div className="min-h-0 flex-1 overflow-auto p-3 md:p-6">
           <div className="mx-auto w-full max-w-7xl min-w-0">{children}</div>
         </div>
