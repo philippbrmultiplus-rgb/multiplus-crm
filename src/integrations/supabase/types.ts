@@ -4598,6 +4598,10 @@ export type Database = {
         Args: Record<PropertyKey, never>
         Returns: boolean
       }
+      recalcular_cadencia_cliente: {
+        Args: { p_client_id: string }
+        Returns: undefined
+      }
     }
     Enums: {
       [_ in never]: never

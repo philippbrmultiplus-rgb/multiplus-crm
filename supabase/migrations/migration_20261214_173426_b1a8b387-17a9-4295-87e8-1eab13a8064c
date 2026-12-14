@@ -1,0 +1,133 @@
+-- A cadência de troca passa a ser sempre recalculada a partir das coletas.
+-- Toda planilha semanal aplicada (pelo app ou por importação) atualiza a
+-- cadência de TODOS os clientes que estão nela, inclusive os que entraram
+-- depois da planilha base.
+
+create or replace function public.recalcular_cadencia_cliente(p_client_id text)
+returns void
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  v_datas date[];
+  v_coletas integer;
+  v_ultima date;
+  v_media numeric;
+  v_nome text;
+begin
+  if p_client_id is null or p_client_id = '' then
+    return;
+  end if;
+
+  select array_agg(d order by d), count(*), max(d)
+    into v_datas, v_coletas, v_ultima
+  from (
+    select distinct collect_date as d
+    from public.coletas
+    where client_id = p_client_id
+  ) t;
+
+  if coalesce(v_coletas, 0) = 0 then
+    update public.client_cadence
+       set media_dias = null,
+           coletas = 0,
+           ultima_coleta = null,
+           datas = null,
+           atualizado_em = now()
+     where client_id = p_client_id;
+    return;
+  end if;
+
+  select round(avg(diff)::numeric, 1)
+    into v_media
+  from (
+    select d - lag(d) over (order by d) as diff
+    from (
+      select distinct collect_date as d
+      from public.coletas
+      where client_id = p_client_id
+    ) t
+  ) x
+  where diff is not null;
+
+  update public.client_cadence
+     set media_dias = v_media,
+         coletas = v_coletas,
+         ultima_coleta = v_ultima,
+         datas = v_datas,
+         atualizado_em = now()
+   where client_id = p_client_id;
+
+  if found then
+    return;
+  end if;
+
+  -- cliente ainda sem linha de cadência (ex.: entrou pela planilha semanal)
+  select name into v_nome from public.clients where id = p_client_id;
+  if v_nome is null then
+    return;
+  end if;
+
+  insert into public.client_cadence (client_id, nome_planilha, media_dias, coletas, ultima_coleta, datas)
+  values (p_client_id, v_nome, v_media, v_coletas, v_ultima, v_datas)
+  on conflict (nome_planilha) do update
+     set client_id = excluded.client_id,
+         media_dias = excluded.media_dias,
+         coletas = excluded.coletas,
+         ultima_coleta = excluded.ultima_coleta,
+         datas = excluded.datas,
+         atualizado_em = now()
+   where public.client_cadence.client_id is null
+      or public.client_cadence.client_id = excluded.client_id;
+end;
+$$;
+
+revoke all on function public.recalcular_cadencia_cliente(text) from public;
+
+create or replace function public.trg_cadencia_por_coletas()
+returns trigger
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  r record;
+begin
+  for r in select distinct client_id from mudancas where client_id is not null loop
+    perform public.recalcular_cadencia_cliente(r.client_id);
+  end loop;
+  return null;
+end;
+$$;
+
+revoke all on function public.trg_cadencia_por_coletas() from public;
+
+drop trigger if exists coletas_cadencia_ins on public.coletas;
+create trigger coletas_cadencia_ins
+after insert on public.coletas
+referencing new table as mudancas
+for each statement execute function public.trg_cadencia_por_coletas();
+
+drop trigger if exists coletas_cadencia_upd on public.coletas;
+create trigger coletas_cadencia_upd
+after update on public.coletas
+referencing new table as mudancas
+for each statement execute function public.trg_cadencia_por_coletas();
+
+drop trigger if exists coletas_cadencia_del on public.coletas;
+create trigger coletas_cadencia_del
+after delete on public.coletas
+referencing old table as mudancas
+for each statement execute function public.trg_cadencia_por_coletas();
+
+-- acerta agora a cadência de todos os clientes que já têm coletas
+do $$
+declare
+  r record;
+begin
+  for r in select distinct client_id from public.coletas where client_id is not null loop
+    perform public.recalcular_cadencia_cliente(r.client_id);
+  end loop;
+end
+$$;

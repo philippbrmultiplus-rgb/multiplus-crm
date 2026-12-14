@@ -125,26 +125,44 @@ export default function Cadencia() {
   // cliente aberto na janela de datas das coletas
   const [detalhe, setDetalhe] = useState<LinhaCadencia | null>(null);
 
-  const linhas = useMemo<LinhaCadencia[]>(
-    () =>
-      cadence
-        .filter((c) => c.mediaDias != null && (c.clientId || c.nomePlanilha))
-        .map((c) => {
-          const cliente = c.clientId ? clients.find((x) => x.id === c.clientId) : undefined;
-          return {
-            id: c.clientId ?? `sem:${c.nomePlanilha}`,
-            nome: cliente?.name ?? c.nomePlanilha ?? "",
-            segmento: cliente?.segment ?? "",
-            semCadastro: !c.clientId,
-            mediaDias: c.mediaDias as number,
-            coletas: c.coletas,
-            ultimaColeta: c.ultimaColeta,
-            datas: c.datas ?? [],
-          };
-        })
-        .filter((c) => c.nome !== ""),
-    [cadence, clients],
-  );
+  const linhas = useMemo<LinhaCadencia[]>(() => {
+    // um cliente pode ter mais de um nome na planilha: mostra uma linha só
+    const vistos = new Set<string>();
+    return cadence
+      .filter((c) => c.mediaDias != null && (c.clientId || c.nomePlanilha))
+      .map((c) => {
+        const cliente = c.clientId ? clients.find((x) => x.id === c.clientId) : undefined;
+        return {
+          id: c.clientId ?? `sem:${c.nomePlanilha}`,
+          nome: cliente?.name ?? c.nomePlanilha ?? "",
+          segmento: cliente?.segment ?? "",
+          semCadastro: !c.clientId,
+          mediaDias: c.mediaDias as number,
+          coletas: c.coletas,
+          ultimaColeta: c.ultimaColeta,
+          datas: c.datas ?? [],
+        };
+      })
+      .filter((c) => c.nome !== "")
+      .filter((c) => {
+        if (vistos.has(c.id)) return false;
+        vistos.add(c.id);
+        return true;
+      });
+  }, [cadence, clients]);
+
+  /** período coberto pelas coletas consideradas */
+  const periodo = useMemo(() => {
+    let inicio = "";
+    let fim = "";
+    for (const l of linhas) {
+      for (const d of l.datas) {
+        if (!inicio || d < inicio) inicio = d;
+        if (!fim || d > fim) fim = d;
+      }
+    }
+    return inicio && fim ? `${formatDateBR(inicio)} a ${formatDateBR(fim)}` : "";
+  }, [linhas]);
 
   const segmentos = useMemo(() => {
     const set = new Set<string>();
@@ -180,7 +198,8 @@ export default function Cadencia() {
         <h1 className="text-2xl font-bold tracking-tight">Cadência de troca</h1>
         <p className="text-sm text-muted-foreground">
           Média de dias entre uma coleta e a seguinte, por cliente · {linhas.length} cliente(s)
-          analisado(s) · base: coletas de julho a outubro/2026.
+          analisado(s)
+          {periodo ? ` · base: coletas de ${periodo}` : ""}.
           {semCadastro > 0 && ` ${semCadastro} nome(s) da planilha ainda sem cliente vinculado.`}
         </p>
       </div>

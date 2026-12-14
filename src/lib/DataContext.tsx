@@ -1168,17 +1168,30 @@ export function DataProvider({ children }: { children: ReactNode }) {
         (parte) => supabase.from("client_monthly_volumes").upsert(parte, { onConflict: "id" }),
       );
 
+      // cadência: cliente já vinculado é recalculado no banco a partir das coletas
+      // (trigger). Aqui gravamos os nomes ainda sem cadastro e os que vão ser
+      // vinculados agora, sem criar uma segunda linha para o mesmo cliente
+      const { data: cadenciaGravada } = await supabase
+        .from("client_cadence")
+        .select("client_id")
+        .not("client_id", "is", null);
+      const clientesComCadencia = new Set(
+        (cadenciaGravada ?? []).map((r) => String((r as Record<string, unknown>).client_id ?? "")),
+      );
+
       const erroCadencia = erroVolumes
         ? null
         : await enviarEmLotes(
-            dados.cadence.map((c) => ({
-              client_id: c.clientId,
-              nome_planilha: c.nomePlanilha ?? "",
-              media_dias: c.mediaDias,
-              coletas: c.coletas,
-              ultima_coleta: c.ultimaColeta,
-              datas: c.datas,
-            })),
+            dados.cadence
+              .filter((c) => !c.clientId || !clientesComCadencia.has(c.clientId))
+              .map((c) => ({
+                client_id: c.clientId,
+                nome_planilha: c.nomePlanilha ?? "",
+                media_dias: c.mediaDias,
+                coletas: c.coletas,
+                ultima_coleta: c.ultimaColeta,
+                datas: c.datas,
+              })),
             (parte) => supabase.from("client_cadence").upsert(parte, { onConflict: "nome_planilha" }),
           );
 
@@ -1252,11 +1265,21 @@ export function DataProvider({ children }: { children: ReactNode }) {
         );
       }
 
+      // cadência já recalculada no banco a partir das coletas (inclui a planilha
+      // semanal e qualquer coleta lançada fora dela)
+      const { data: cadenciaBanco } = await supabase
+        .from("client_cadence")
+        .select("*")
+        .order("media_dias");
+      const cadenciaAtualizada = cadenciaBanco
+        ? cadenciaBanco.map((r) => cadenceFromRow(r as unknown as Record<string, unknown>))
+        : dados.cadence;
+
       setAppState((prev) => ({
         ...prev,
         clients: comData,
         volumes: dados.volumes,
-        cadence: dados.cadence,
+        cadence: cadenciaAtualizada,
         settings: { ...prev.settings, planilhaVersao: dados.versao ?? prev.settings.planilhaVersao },
       }));
       // registra a versão aplicada, para as próximas cargas não repetirem a importação
