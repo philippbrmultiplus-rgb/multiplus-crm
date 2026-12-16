@@ -6,6 +6,14 @@ import { supabase } from "@/integrations/supabase/client";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import {
@@ -20,7 +28,7 @@ import {
 import { useData } from "@/lib/DataContext";
 import { diasUteisNoPeriodo, feriadosNoMes } from "@/lib/calendario";
 import { metasDoMes } from "@/lib/metas";
-import { formatM3, mesLabel, toLocalDateKey } from "@/lib/geo";
+import { formatDateBR, formatM3, formatNumero, mesLabel, toLocalDateKey } from "@/lib/geo";
 import { indexarSegmentoHistorico, segmentoNaData } from "@/lib/segmentoHistorico";
 
 /** grupos do acompanhamento: os tipos de cada segmento entram juntos */
@@ -33,6 +41,17 @@ const GRUPOS = [
 
 type ChaveGrupo = (typeof GRUPOS)[number]["chave"];
 type ValoresDia = Record<ChaveGrupo, number>;
+
+/** cada coleta lançada no dia, com o cliente e o volume de entrada */
+interface ColetaDoDia {
+  clientId: string;
+  nome: string;
+  segmento: string;
+  grupo: ChaveGrupo | null;
+  volume: number;
+  toneladas: number;
+  trocas: number;
+}
 
 const DIA_SEMANA = ["dom", "seg", "ter", "qua", "qui", "sex", "sáb"];
 
@@ -68,6 +87,9 @@ export default function MetaDiaria() {
   const [salvoEm, setSalvoEm] = useState<string | null>(null);
   /** toneladas por dia do mês (vem da planilha, quando informada) */
   const [toneladasDia, setToneladasDia] = useState<Record<string, number>>({});
+  /** coletas de cada dia, abertas ao clicar no dia do calendário */
+  const [detalhePorDia, setDetalhePorDia] = useState<Record<string, ColetaDoDia[]>>({});
+  const [diaAberto, setDiaAberto] = useState<string | null>(null);
   const podeEditar = role === "coordenador";
 
   const inicio = `${mes}-01`;
@@ -109,6 +131,12 @@ export default function MetaDiaria() {
     return mapa;
   }, [clients]);
 
+  const nomePorCliente = useMemo(() => {
+    const mapa = new Map<string, string>();
+    for (const c of clients) mapa.set(c.id, c.name);
+    return mapa;
+  }, [clients]);
+
   // o segmento usado é o vigente na data da coleta (troca de segmento não mexe no passado)
   const indiceSegmentos = useMemo(
     () => indexarSegmentoHistorico(state.segmentHistory ?? []),
@@ -119,38 +147,60 @@ export default function MetaDiaria() {
     setCarregando(true);
     const { data, error } = await supabase
       .from("coletas")
-      .select("client_id, collect_date, volume_m3, toneladas, segmento")
+      .select("client_id, collect_date, volume_m3, toneladas, trocas, segmento")
       .gte("collect_date", inicio)
       .lte("collect_date", fim);
     if (error) {
       console.error("acompanhamento diário:", error.message);
       setPorDia({});
+      setDetalhePorDia({});
       setCarregando(false);
       return;
     }
     const acumulado: Record<string, ValoresDia> = {};
     const toneladas: Record<string, number> = {};
+    const detalhe: Record<string, ColetaDoDia[]> = {};
     for (const linha of data ?? []) {
       const row = linha as Record<string, unknown>;
       const dia = String(row.collect_date ?? "").slice(0, 10);
       if (!dia) continue;
-      toneladas[dia] = (toneladas[dia] ?? 0) + (Number(row.toneladas) || 0);
       const clientId = String(row.client_id ?? "");
+      const volume = Number(row.volume_m3 ?? 0) || 0;
+      const peso = Number(row.toneladas ?? 0) || 0;
+      toneladas[dia] = (toneladas[dia] ?? 0) + peso;
       // coleta feita em outro segmento (exceção) conta no segmento informado
       const segmentoNaColeta = row.segmento
         ? String(row.segmento)
         : segmentoNaData(indiceSegmentos, clientId, dia, segmentoPorCliente.get(clientId) ?? "");
       const grupo = grupoDoSegmento(segmentoNaColeta);
+      // dias com lançamento zerado não entram no detalhe (não houve volume de entrada)
+      if (volume > 0) {
+        const lista = detalhe[dia] ?? [];
+        lista.push({
+          clientId,
+          nome: nomePorCliente.get(clientId) ?? "sem cadastro",
+          segmento: segmentoNaColeta,
+          grupo,
+          volume,
+          toneladas: peso,
+          trocas: Math.max(1, Number(row.trocas ?? 1) || 1),
+        });
+        detalhe[dia] = lista;
+      }
       if (!grupo) continue;
       const valores = acumulado[dia] ?? vazio();
-      valores[grupo] += Number(row.volume_m3 ?? 0);
+      valores[grupo] += volume;
       acumulado[dia] = valores;
+    }
+    for (const lista of Object.values(detalhe)) {
+      lista.sort((a, b) => b.volume - a.volume || a.nome.localeCompare(b.nome, "pt-BR"));
     }
 
     setPorDia(acumulado);
     setToneladasDia(toneladas);
+    setDetalhePorDia(detalhe);
     setCarregando(false);
-  }, [inicio, fim, segmentoPorCliente, indiceSegmentos]);
+  }, [inicio, fim, segmentoPorCliente, nomePorCliente, indiceSegmentos]);
 
   useEffect(() => {
     void carregar();
@@ -275,6 +325,17 @@ export default function MetaDiaria() {
     setMes(d.toISOString().slice(0, 7));
   };
 
+  /** clientes e volumes do dia aberto no calendário */
+  const coletasDoDia = diaAberto ? detalhePorDia[diaAberto] ?? [] : [];
+  const totalDoDiaAberto = coletasDoDia.reduce((acc, c) => acc + c.volume, 0);
+  const totalNosGrupos = coletasDoDia
+    .filter((c) => c.grupo)
+    .reduce((acc, c) => acc + c.volume, 0);
+  const toneladasDoDiaAberto = coletasDoDia.reduce((acc, c) => acc + c.toneladas, 0);
+  const cargasDoDiaAberto = coletasDoDia.reduce((acc, c) => acc + c.trocas, 0);
+  const rotuloGrupo = (grupo: ChaveGrupo | null, segmento: string) =>
+    grupo ? GRUPOS.find((g) => g.chave === grupo)?.label ?? segmento : segmento || "sem segmento";
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-end justify-between gap-3">
@@ -282,7 +343,8 @@ export default function MetaDiaria() {
           <h1 className="text-2xl font-bold tracking-tight">Acompanhamento Meta</h1>
           <p className="text-sm text-muted-foreground">
             Volume coletado por dia e por semana, comparado com a meta de cada segmento
-            {emAndamento && " (mês em andamento)"} · o total do mês fecha com o comparativo mensal
+            {emAndamento && " (mês em andamento)"} · o total do mês fecha com o comparativo mensal ·
+            clique no dia para ver os clientes e o volume de entrada
           </p>
         </div>
         <div className="flex items-center gap-1">
@@ -523,11 +585,18 @@ export default function MetaDiaria() {
                               : "bg-muted text-muted-foreground"
                           }`}
                         >
-                          {d.data.slice(8, 10)}/{d.data.slice(5, 7)}
-                          <span className="block text-[9px] font-normal">
-                            {DIA_SEMANA[new Date(`${d.data}T00:00:00Z`).getUTCDay()]}
-                            {!d.util && (feriados.has(d.data) ? " · feriado" : "")}
-                          </span>
+                          <button
+                            type="button"
+                            className="block w-full cursor-pointer text-center hover:underline"
+                            title="Ver os clientes e o volume de entrada deste dia"
+                            onClick={() => setDiaAberto(d.data)}
+                          >
+                            {d.data.slice(8, 10)}/{d.data.slice(5, 7)}
+                            <span className="block text-[9px] font-normal">
+                              {DIA_SEMANA[new Date(`${d.data}T00:00:00Z`).getUTCDay()]}
+                              {!d.util && (feriados.has(d.data) ? " · feriado" : "")}
+                            </span>
+                          </button>
                         </th>
                       ))}
                       <th className="bg-primary px-2 py-1.5 text-center font-semibold text-primary-foreground">
@@ -590,12 +659,19 @@ export default function MetaDiaria() {
                             key={d.data}
                             className={`border-l px-1 py-1 text-center ${classeCelula(total, meta)}`}
                           >
-                            <span className="block font-semibold tabular-nums">
-                              {total ? formatM3(total) : "—"}
-                            </span>
-                            {meta > 0 && (
-                              <span className="block text-[10px] opacity-90">{pct(total, meta)}%</span>
-                            )}
+                            <button
+                              type="button"
+                              className="block w-full cursor-pointer text-inherit hover:underline"
+                              title="Ver os clientes e o volume de entrada deste dia"
+                              onClick={() => setDiaAberto(d.data)}
+                            >
+                              <span className="block font-semibold tabular-nums">
+                                {total ? formatM3(total) : "—"}
+                              </span>
+                              {meta > 0 && (
+                                <span className="block text-[10px] opacity-90">{pct(total, meta)}%</span>
+                              )}
+                            </button>
                           </td>
                         );
                       })}
@@ -656,10 +732,19 @@ export default function MetaDiaria() {
                   className={d.util ? "" : "bg-muted/40 text-muted-foreground"}
                 >
                   <TableCell className="whitespace-nowrap font-medium">
-                    {d.dia} · {DIA_SEMANA[new Date(`${d.data}T00:00:00Z`).getUTCDay()]}
-                    {!d.util && (
-                      <span className="ml-1 text-[10px]">({feriados.has(d.data) ? "feriado" : "sem meta"})</span>
-                    )}
+                    <button
+                      type="button"
+                      className="cursor-pointer text-left text-inherit hover:underline"
+                      title="Ver os clientes e o volume de entrada deste dia"
+                      onClick={() => setDiaAberto(d.data)}
+                    >
+                      {d.dia} · {DIA_SEMANA[new Date(`${d.data}T00:00:00Z`).getUTCDay()]}
+                      {!d.util && (
+                        <span className="ml-1 text-[10px]">
+                          ({feriados.has(d.data) ? "feriado" : "sem meta"})
+                        </span>
+                      )}
+                    </button>
                   </TableCell>
                   <TableCell className="text-center text-xs text-muted-foreground">
                     {d.semana ? `S${d.semana}` : "—"}
@@ -727,6 +812,86 @@ export default function MetaDiaria() {
           <Badge variant="outline">Mês: {formatM3(metaMes)} m³</Badge>
         </CardContent>
       </Card>
+
+      <Dialog open={diaAberto !== null} onOpenChange={(aberto) => !aberto && setDiaAberto(null)}>
+        <DialogContent className="max-h-[calc(100dvh-2.5rem)] max-w-2xl overflow-y-auto overscroll-contain">
+          <DialogHeader>
+            <DialogTitle>
+              Clientes do dia {diaAberto ? formatDateBR(diaAberto) : ""}
+            </DialogTitle>
+            <DialogDescription>
+              {coletasDoDia.length} {coletasDoDia.length === 1 ? "cliente" : "clientes"} ·{" "}
+              {formatM3(totalDoDiaAberto)} m³ de entrada
+              {toneladasDoDiaAberto > 0 && ` · ${formatNumero(toneladasDoDiaAberto)} t`}
+              {cargasDoDiaAberto > coletasDoDia.length && ` · ${cargasDoDiaAberto} cargas`}
+            </DialogDescription>
+          </DialogHeader>
+
+          {coletasDoDia.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Nenhuma coleta lançada neste dia.
+            </p>
+          ) : (
+            <div className="max-h-[55dvh] overflow-y-auto overscroll-contain rounded-md border">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Cliente</TableHead>
+                    <TableHead>Segmento</TableHead>
+                    <TableHead className="text-right">Volume</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {coletasDoDia.map((c, i) => (
+                    <TableRow key={`${c.clientId || c.nome}-${i}`}>
+                      <TableCell className="font-medium">
+                        {c.nome}
+                        {c.trocas > 1 && (
+                          <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+                            ({c.trocas} cargas)
+                          </span>
+                        )}
+                        {c.toneladas > 0 && (
+                          <span className="block text-[10px] font-normal text-muted-foreground">
+                            {formatNumero(c.toneladas)} t
+                          </span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {rotuloGrupo(c.grupo, c.segmento)}
+                      </TableCell>
+                      <TableCell className="text-right font-semibold tabular-nums">
+                        {formatM3(c.volume)} m³
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+                <TableFooter>
+                  <TableRow>
+                    <TableCell colSpan={2}>Total do dia</TableCell>
+                    <TableCell className="text-right font-semibold tabular-nums">
+                      {formatM3(totalDoDiaAberto)} m³
+                    </TableCell>
+                  </TableRow>
+                </TableFooter>
+              </Table>
+            </div>
+          )}
+
+          {coletasDoDia.length > 0 && totalNosGrupos !== totalDoDiaAberto && (
+            <p className="text-xs text-muted-foreground">
+              Deste total, {formatM3(totalNosGrupos)} m³ são dos segmentos que entram na meta; o
+              restante é de outros segmentos.
+            </p>
+          )}
+
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setDiaAberto(null)}>
+              Fechar
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
