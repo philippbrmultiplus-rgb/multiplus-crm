@@ -833,7 +833,7 @@ export default function MetaDiaria() {
             </p>
           ) : (
             <div className="max-h-[55dvh] overflow-y-auto overscroll-contain rounded-md border">
-              <Table>
+              <Table className="[&_thead_tr]:bg-primary [&_thead_tr:hover]:bg-primary [&_thead_th]:h-8 [&_thead_th]:px-2 [&_thead_th]:py-1 [&_thead_th]:text-[11px] [&_thead_th]:font-semibold [&_thead_th]:uppercase [&_thead_th]:tracking-wide [&_thead_th]:text-primary-foreground [&_td]:px-2 [&_td]:py-1 [&_tbody_tr:nth-child(odd)]:bg-card [&_tbody_tr:nth-child(even)]:bg-muted/50 [&_tbody_tr:hover]:bg-muted/70 [&_tfoot_tr]:bg-muted [&_tfoot_td]:py-1.5">
                 <TableHeader>
                   <TableRow>
                     <TableHead>Cliente</TableHead>
@@ -842,29 +842,32 @@ export default function MetaDiaria() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {coletasDoDia.map((c, i) => (
-                    <TableRow key={`${c.clientId || c.nome}-${i}`}>
-                      <TableCell className="font-medium">
-                        {c.nome}
-                        {c.trocas > 1 && (
-                          <span className="ml-1 text-[10px] font-normal text-muted-foreground">
-                            ({c.trocas} cargas)
-                          </span>
-                        )}
-                        {c.toneladas > 0 && (
-                          <span className="block text-[10px] font-normal text-muted-foreground">
-                            {formatNumero(c.toneladas)} t
-                          </span>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-xs text-muted-foreground">
-                        {rotuloGrupo(c.grupo, c.segmento)}
-                      </TableCell>
-                      <TableCell className="text-right font-semibold tabular-nums">
-                        {formatM3(c.volume)} m³
-                      </TableCell>
-                    </TableRow>
-                  ))}
+                  {coletasDoDia.map((c, i) => {
+                    const extras = [
+                      c.trocas > 1 ? `${c.trocas} cargas` : "",
+                      c.toneladas > 0 ? `${formatNumero(c.toneladas)} t` : "",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ");
+                    return (
+                      <TableRow key={`${c.clientId || c.nome}-${i}`}>
+                        <TableCell className="font-medium">
+                          {c.nome}
+                          {extras && (
+                            <span className="ml-1 text-[10px] font-normal text-muted-foreground">
+                              ({extras})
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell className="text-xs text-muted-foreground">
+                          {rotuloGrupo(c.grupo, c.segmento)}
+                        </TableCell>
+                        <TableCell className="text-right font-semibold tabular-nums">
+                          {formatM3(c.volume)} m³
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
                 </TableBody>
                 <TableFooter>
                   <TableRow>
