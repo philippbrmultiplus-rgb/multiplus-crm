@@ -1,0 +1,45 @@
+-- vendedor pode editar/classificar clientes por padrão, sem depender da liberação temporária
+create or replace function public.is_liberado_editar_clientes()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public
+as $$
+  select public.is_coordenador()
+      or coalesce(public.current_role(), '') = 'vendedor'
+      or exists (
+        select 1
+        from public.user_permissoes p
+        where p.user_id = auth.uid() and p.editar_clientes
+      );
+$$;
+
+insert into public.user_permissoes (user_id, editar_clientes, atualizado_em)
+select id, true, now()
+from public.profiles
+where role = 'vendedor'
+on conflict (user_id) do update
+  set editar_clientes = true,
+      atualizado_em = now();
+
+-- classificação inicial feita com a regra antiga: o segmento vale para todo o histórico
+delete from public.client_segment_history
+where client_id in (
+  'cli-20261207-gessoalpha',
+  'cli-20261214-saltosolucoes',
+  'cli-20261214-scallaceramica'
+);
+
+insert into public.client_segment_history (client_id, segment, from_date, volume_antes)
+select c.id, c.segment, '1900-01-01', null
+from public.clients c
+where c.id in (
+    'cli-20261207-gessoalpha',
+    'cli-20261214-saltosolucoes',
+    'cli-20261214-scallaceramica'
+  )
+  and coalesce(trim(c.segment), '') <> ''
+on conflict (client_id, from_date) do update
+  set segment = excluded.segment,
+      volume_antes = null;

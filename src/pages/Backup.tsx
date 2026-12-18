@@ -431,9 +431,9 @@ export default function Backup() {
               <Unlock className="h-4 w-4" /> Liberações temporárias
             </CardTitle>
             <CardDescription>
-              Dê acesso pontual para um vendedor editar a carteira de clientes e/ou gerar a rota
-              semanal. Vale na hora e pode ser bloqueado aqui quando quiser, sem trocar o papel do
-              usuário.
+              O vendedor já edita e classifica clientes por padrão (inclusive condições de
+              pagamento). As demais liberações (rota semanal, planilha) valem na hora e podem ser
+              bloqueadas aqui quando quiser, sem trocar o papel do usuário.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
@@ -443,6 +443,7 @@ export default function Backup() {
             {usuarios.map((u) => {
               const p = permissoes.find((x) => x.userId === u.id);
               const ehCoordenador = u.role === "coordenador";
+              const ehVendedor = u.role === "vendedor";
               return (
                 <div key={u.id} className="space-y-2 rounded-lg border p-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -454,8 +455,8 @@ export default function Backup() {
                   <label className="flex items-center justify-between gap-3 text-sm">
                     <span>Editar e cadastrar clientes (inclui condições de pagamento)</span>
                     <Switch
-                      checked={ehCoordenador || !!p?.editarClientes}
-                      disabled={ehCoordenador}
+                      checked={ehCoordenador || ehVendedor || !!p?.editarClientes}
+                      disabled={ehCoordenador || ehVendedor}
                       onCheckedChange={(v) => alternarLiberacao(u, { editarClientes: v })}
                     />
                   </label>

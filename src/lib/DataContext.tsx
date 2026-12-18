@@ -2199,9 +2199,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   /* ---------- operações de dados (local + nuvem) ---------- */
 
-  /** quem pode mexer na carteira: coordenador ou vendedor com liberação temporária */
+  /** quem pode mexer na carteira: coordenador, vendedor ou liberação temporária */
   const checarEditarClientes = () =>
     roleRef.current === "coordenador" ||
+    roleRef.current === "vendedor" ||
     permissoesRef.current.some((p) => p.userId === uidRef.current && p.editarClientes);
 
   /** quem pode gerar/editar/publicar a rota da semana: coordenador ou liberação temporária */
@@ -2247,73 +2248,118 @@ export function DataProvider({ children }: { children: ReactNode }) {
       }
 
       // troca de segmento: o novo passa a valer a partir de hoje; os volumes lançados
-      // antes continuam no segmento antigo (histórico de vigência dos relatórios)
+      // antes continuam no segmento antigo (histórico de vigência dos relatórios).
+      // Cliente que ainda não tinha segmento é classificação inicial: o segmento
+      // escolhido vale para todo o histórico dele, inclusive os volumes já lançados.
       if (patch.segment !== undefined && antes && patch.segment !== antes.segment) {
         const hoje = toLocalDateKey(new Date().toISOString());
-        const tinhaHistorico = state.segmentHistory.some((h) => h.clientId === id);
-        const anteriores: SegmentoHistorico[] = tinhaHistorico
-          ? []
-          : [{ clientId: id, segment: antes.segment ?? "", from: "1900-01-01" }];
-        // volume do mês da troca já lançado antes da data: continua no segmento anterior
-        const mesDaTroca = `${hoje.slice(0, 7)}-01`;
-        const { data: coletasDoMes, error: vErr } = await supabase
-          .from("coletas")
-          .select("volume_m3")
-          .eq("client_id", id)
-          .gte("collect_date", mesDaTroca)
-          .lt("collect_date", hoje);
-        const volumeAntes = vErr
-          ? null
-          : Math.round(
-              (coletasDoMes ?? []).reduce(
-                (acc, r) => acc + Number((r as Record<string, unknown>).volume_m3 ?? 0),
-                0,
-              ) * 100,
-            ) / 100;
-        let erroHistorico: string | null = null;
-        if (anteriores.length > 0) {
-          const { error: hErr } = await supabase
-            .from("client_segment_history")
-            .upsert(
-              { client_id: id, segment: antes.segment ?? "", from_date: anteriores[0].from },
-              { onConflict: "client_id,from_date" },
-            );
-          if (hErr) erroHistorico = hErr.message;
-        }
-        if (!erroHistorico) {
+        const historicoDoCliente = state.segmentHistory.filter((h) => h.clientId === id);
+        const classificacaoInicial =
+          !(antes.segment ?? "").trim() &&
+          !historicoDoCliente.some((h) => (h.segment ?? "").trim() !== "");
+
+        if (classificacaoInicial) {
+          let erroHistorico: string | null = null;
           const { error: hErr } = await supabase
             .from("client_segment_history")
             .upsert(
               {
                 client_id: id,
                 segment: patch.segment,
-                from_date: hoje,
-                volume_antes: volumeAntes,
+                from_date: "1900-01-01",
+                volume_antes: null,
               },
               { onConflict: "client_id,from_date" },
             );
           if (hErr) erroHistorico = hErr.message;
-        }
-        if (erroHistorico) {
-          console.error("histórico de segmento:", erroHistorico);
-          toast.error("Segmento salvo, mas o histórico de vigência não foi registrado", {
-            description: `${erroHistorico} — os relatórios podem continuar mostrando o segmento anterior.`,
-          });
+          if (!erroHistorico) {
+            const { error: dErr } = await supabase
+              .from("client_segment_history")
+              .delete()
+              .eq("client_id", id)
+              .neq("from_date", "1900-01-01");
+            if (dErr) erroHistorico = dErr.message;
+          }
+          if (erroHistorico) {
+            console.error("histórico de segmento:", erroHistorico);
+            toast.error("Segmento salvo, mas o histórico de vigência não foi registrado", {
+              description: `${erroHistorico} — os relatórios podem continuar mostrando o segmento anterior.`,
+            });
+          } else {
+            setAppState((prev) => ({
+              ...prev,
+              segmentHistory: [
+                ...prev.segmentHistory.filter((h) => h.clientId !== id),
+                { clientId: id, segment: patch.segment as string, from: "1900-01-01" },
+              ],
+            }));
+          }
         } else {
-          setAppState((prev) => ({
-            ...prev,
-            segmentHistory: [
-              ...prev.segmentHistory.filter(
-                (h) =>
-                  !(
-                    h.clientId === id &&
-                    (h.from === hoje || anteriores.some((a) => a.from === h.from))
-                  ),
-              ),
-              ...anteriores,
-              { clientId: id, segment: patch.segment as string, from: hoje, volumeAntes },
-            ],
-          }));
+          const tinhaHistorico = historicoDoCliente.length > 0;
+          const anteriores: SegmentoHistorico[] = tinhaHistorico
+            ? []
+            : [{ clientId: id, segment: antes.segment ?? "", from: "1900-01-01" }];
+          // volume do mês da troca já lançado antes da data: continua no segmento anterior
+          const mesDaTroca = `${hoje.slice(0, 7)}-01`;
+          const { data: coletasDoMes, error: vErr } = await supabase
+            .from("coletas")
+            .select("volume_m3")
+            .eq("client_id", id)
+            .gte("collect_date", mesDaTroca)
+            .lt("collect_date", hoje);
+          const volumeAntes = vErr
+            ? null
+            : Math.round(
+                (coletasDoMes ?? []).reduce(
+                  (acc, r) => acc + Number((r as Record<string, unknown>).volume_m3 ?? 0),
+                  0,
+                ) * 100,
+              ) / 100;
+          let erroHistorico: string | null = null;
+          if (anteriores.length > 0) {
+            const { error: hErr } = await supabase
+              .from("client_segment_history")
+              .upsert(
+                { client_id: id, segment: antes.segment ?? "", from_date: anteriores[0].from },
+                { onConflict: "client_id,from_date" },
+              );
+            if (hErr) erroHistorico = hErr.message;
+          }
+          if (!erroHistorico) {
+            const { error: hErr } = await supabase
+              .from("client_segment_history")
+              .upsert(
+                {
+                  client_id: id,
+                  segment: patch.segment,
+                  from_date: hoje,
+                  volume_antes: volumeAntes,
+                },
+                { onConflict: "client_id,from_date" },
+              );
+            if (hErr) erroHistorico = hErr.message;
+          }
+          if (erroHistorico) {
+            console.error("histórico de segmento:", erroHistorico);
+            toast.error("Segmento salvo, mas o histórico de vigência não foi registrado", {
+              description: `${erroHistorico} — os relatórios podem continuar mostrando o segmento anterior.`,
+            });
+          } else {
+            setAppState((prev) => ({
+              ...prev,
+              segmentHistory: [
+                ...prev.segmentHistory.filter(
+                  (h) =>
+                    !(
+                      h.clientId === id &&
+                      (h.from === hoje || anteriores.some((a) => a.from === h.from))
+                    ),
+                ),
+                ...anteriores,
+                { clientId: id, segment: patch.segment as string, from: hoje, volumeAntes },
+              ],
+            }));
+          }
         }
       }
 
@@ -4606,7 +4652,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
     cloudReady,
     permissoes,
     podeEditarClientes:
-      role === "coordenador" || !!permissoes.find((p) => p.userId === user?.id)?.editarClientes,
+      role === "coordenador" ||
+      role === "vendedor" ||
+      !!permissoes.find((p) => p.userId === user?.id)?.editarClientes,
     podeGerirRota:
       role === "coordenador" || !!permissoes.find((p) => p.userId === user?.id)?.gerirRota,
     setPermissao,
