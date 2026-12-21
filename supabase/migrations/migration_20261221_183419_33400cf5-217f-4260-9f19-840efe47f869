@@ -1,0 +1,64 @@
+insert into public.coletas (client_id, collect_date, volume_m3, toneladas, trocas)
+values
+  ('cli-12', '2026-12-18', 26.00, 16.10, 1),
+  ('cli-145', '2026-12-18', 5.00, null, 1),
+  ('cli-164', '2026-12-18', 5.00, null, 1),
+  ('cli-189', '2026-12-18', 18.20, 16.76, 1),
+  ('cli-203', '2026-12-18', 10.00, null, 2),
+  ('cli-220', '2026-12-18', 5.00, null, 2),
+  ('cli-223', '2026-12-18', 7.00, 14.96, 1),
+  ('cli-232', '2026-12-18', 20.00, 5.00, 1),
+  ('cli-237', '2026-12-18', 5.00, null, 1),
+  ('cli-278', '2026-12-18', 26.00, 18.68, 1),
+  ('cli-30', '2026-12-18', 26.00, 13.52, 1),
+  ('cli-31', '2026-12-18', 26.00, 15.40, 1),
+  ('cli-322', '2026-12-18', 5.00, null, 1),
+  ('cli-39', '2026-12-18', 26.00, null, 1),
+  ('cli-84', '2026-12-18', 26.00, 18.20, 1)
+on conflict (client_id, collect_date) do update
+  set volume_m3 = excluded.volume_m3,
+      toneladas = excluded.toneladas,
+      trocas = excluded.trocas;
+
+insert into public.client_monthly_volumes (id, client_id, label, month, volume_m3, toneladas)
+values
+  ('vol-cli-12-2026-12-01', 'cli-12', null, '2026-12-01', 26.00, 16.10),
+  ('vol-cli-145-2026-12-01', 'cli-145', null, '2026-12-01', 5.00, null),
+  ('vol-cli-164-2026-12-01', 'cli-164', null, '2026-12-01', 5.00, null),
+  ('vol-cli-189-2026-12-01', 'cli-189', null, '2026-12-01', 18.20, 16.76),
+  ('vol-cli-203-2026-12-01', 'cli-203', null, '2026-12-01', 10.00, null),
+  ('vol-cli-220-2026-12-01', 'cli-220', null, '2026-12-01', 5.00, null),
+  ('vol-cli-223-2026-12-01', 'cli-223', null, '2026-12-01', 7.00, 14.96),
+  ('vol-cli-232-2026-12-01', 'cli-232', null, '2026-12-01', 20.00, 5.00),
+  ('vol-cli-237-2026-12-01', 'cli-237', null, '2026-12-01', 5.00, null),
+  ('vol-cli-278-2026-12-01', 'cli-278', null, '2026-12-01', 26.00, 18.68),
+  ('vol-cli-30-2026-12-01', 'cli-30', null, '2026-12-01', 26.00, 13.52),
+  ('vol-cli-31-2026-12-01', 'cli-31', null, '2026-12-01', 26.00, 15.40),
+  ('vol-cli-322-2026-12-01', 'cli-322', null, '2026-12-01', 5.00, null),
+  ('vol-cli-39-2026-12-01', 'cli-39', null, '2026-12-01', 26.00, null),
+  ('vol-cli-84-2026-12-01', 'cli-84', null, '2026-12-01', 26.00, 18.20)
+on conflict (client_id, month) do update
+  set volume_m3 = public.client_monthly_volumes.volume_m3 + excluded.volume_m3,
+      toneladas = coalesce(public.client_monthly_volumes.toneladas, 0) + coalesce(excluded.toneladas, 0);
+
+update public.clients c
+set last_collect_at = d.ultima::date
+from (values
+  ('cli-12', '2026-12-18'),
+  ('cli-145', '2026-12-18'),
+  ('cli-164', '2026-12-18'),
+  ('cli-189', '2026-12-18'),
+  ('cli-203', '2026-12-18'),
+  ('cli-220', '2026-12-18'),
+  ('cli-223', '2026-12-18'),
+  ('cli-232', '2026-12-18'),
+  ('cli-237', '2026-12-18'),
+  ('cli-278', '2026-12-18'),
+  ('cli-30', '2026-12-18'),
+  ('cli-31', '2026-12-18'),
+  ('cli-322', '2026-12-18'),
+  ('cli-39', '2026-12-18'),
+  ('cli-84', '2026-12-18')
+) as d(client_id, ultima)
+where c.id = d.client_id
+  and (c.last_collect_at is null or c.last_collect_at < d.ultima::date);
