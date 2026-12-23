@@ -74,7 +74,7 @@ export function AuthScreen({ embedded = false }: { embedded?: boolean }) {
 
   useEffect(() => {
     if (user && role) {
-      navigate(role === "coordenador" ? "/dashboard" : "/hoje", { replace: true });
+      navigate("/clientes", { replace: true });
     }
   }, [user, role, navigate]);
 

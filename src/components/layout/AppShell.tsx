@@ -54,6 +54,12 @@ const NAV_ITEMS: NavItem[] = [
   { to: "/dashboard", label: "Visão geral", icon: LayoutDashboard, roles: ["coordenador", "gerente"] },
   { to: "/clientes", label: "Clientes", icon: Users, roles: ["coordenador", "vendedor", "gerente"] },
   { to: "/mapa", label: "Mapa de clientes", icon: MapIcon, roles: ["coordenador", "vendedor", "gerente"] },
+  {
+    to: "/atividades",
+    label: "Gestão de atividades",
+    icon: ClipboardCheck,
+    roles: ["coordenador", "vendedor", "gerente"],
+  },
   { to: "/prospeccoes", label: "Prospecções", icon: Target, roles: ["coordenador", "vendedor", "gerente"] },
   {
     to: "/prospeccao-interna",
@@ -91,31 +97,22 @@ const NAV_ITEMS: NavItem[] = [
     roles: ["coordenador", "vendedor", "gerente"],
   },
   {
-    to: "/apresentacao",
-    label: "Apresentação mensal",
-    icon: Presentation,
-    roles: ["coordenador", "gerente", "vendedor"],
-  },
-  {
-    to: "/atividades",
-    label: "Gestão de atividades",
-    icon: ClipboardCheck,
-    roles: ["coordenador", "vendedor", "gerente"],
-  },
-  {
     to: "/pagamentos",
     label: "Pagamentos mensais",
     icon: Wallet,
     roles: ["coordenador", "vendedor", "gerente"],
   },
+  {
+    to: "/apresentacao",
+    label: "Apresentação mensal",
+    icon: Presentation,
+    roles: ["coordenador", "gerente", "vendedor"],
+  },
   { to: "/backup", label: "Dados & backup", icon: Database, roles: ["coordenador", "gerente"] },
 ];
 
-const HOME_BY_ROLE: Record<string, string> = {
-  coordenador: "/dashboard",
-  gerente: "/dashboard",
-  vendedor: "/hoje",
-};
+/** tela inicial do app para qualquer papel */
+const HOME_ROUTE = "/clientes";
 
 function Brand({ nome }: { nome: string }) {
   return (
@@ -227,7 +224,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   // bloqueia telas de outro papel mesmo acessando o endereço direto
   if (!items.some((i) => i.to === location.pathname)) {
-    return <Navigate to={HOME_BY_ROLE[currentRole]} replace />;
+    return <Navigate to={HOME_ROUTE} replace />;
   }
 
   return (
