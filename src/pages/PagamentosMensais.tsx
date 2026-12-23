@@ -613,7 +613,7 @@ export default function PagamentosMensais() {
         <Card className="card-soft">
           <CardContent className="flex items-start justify-between gap-3 p-4">
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
                 Total a pagar
                 <span className="ml-1 font-medium normal-case text-muted-foreground">
                   (fechamento mensal)
@@ -636,7 +636,7 @@ export default function PagamentosMensais() {
         <Card className="card-soft">
           <CardContent className="flex items-start justify-between gap-3 p-4">
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-sky-700 dark:text-sky-400">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-sky-700 dark:text-sky-400">
                 A receber
               </p>
               <p className="mt-1 truncate text-2xl font-bold tabular-nums text-sky-700 dark:text-sky-400">
@@ -656,7 +656,7 @@ export default function PagamentosMensais() {
         <Card className="card-soft">
           <CardContent className="flex items-start justify-between gap-3 p-4">
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-400">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-amber-700 dark:text-amber-400">
                 A conferir antes de pagar
               </p>
               <p className="mt-1 truncate text-2xl font-bold tabular-nums text-amber-600 dark:text-amber-400">
@@ -676,7 +676,7 @@ export default function PagamentosMensais() {
         <Card className="card-soft">
           <CardContent className="flex items-start justify-between gap-3 p-4">
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-primary">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-primary">
                 Cargas no mês
               </p>
               <p className="mt-1 truncate text-2xl font-bold tabular-nums">
@@ -696,7 +696,7 @@ export default function PagamentosMensais() {
         <Card className="card-soft">
           <CardContent className="flex items-start justify-between gap-3 p-4">
             <div className="min-w-0">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-rose-700 dark:text-rose-400">
+              <p className="text-[11px] font-bold uppercase tracking-wide text-rose-700 dark:text-rose-400">
                 Sem dados de pagamento
               </p>
               <p className="mt-1 truncate text-2xl font-bold tabular-nums text-rose-600 dark:text-rose-400">
@@ -716,7 +716,7 @@ export default function PagamentosMensais() {
 
       <Card className="card-soft">
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex items-center gap-2 text-base font-bold uppercase">
             <CreditCard className="h-4 w-4 text-primary" /> Resumo por forma de pagamento
           </CardTitle>
           <CardDescription>
@@ -833,7 +833,7 @@ export default function PagamentosMensais() {
         <CardHeader className="gap-2 pb-3">
           <div className="flex flex-wrap items-start justify-between gap-3">
             <div>
-              <CardTitle className="flex items-center gap-2 text-base">
+              <CardTitle className="flex items-center gap-2 text-base font-bold uppercase">
                 <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
                 Lista para pagar — {rotuloFiltro}
               </CardTitle>
@@ -878,7 +878,7 @@ export default function PagamentosMensais() {
         </CardHeader>
         <CardContent>
           <div className="overflow-hidden rounded-md border border-border shadow-sm">
-            <Table className="border-collapse text-xs [&_td]:border-r [&_td]:border-border/60 [&_td:last-child]:border-r-0 [&_th]:border-r [&_th]:border-primary-foreground/20 [&_th:last-child]:border-r-0">
+            <Table className="border-collapse text-xs [&_td]:border-r [&_td]:border-border/60 [&_td:last-child]:border-r-0 [&_th]:border-r [&_th]:border-primary-foreground/20 [&_th:last-child]:border-r-0 [&_tbody_td]:py-0.5 [&_tbody_td]:leading-tight">
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="h-8 rounded-tl-md bg-primary px-2 text-[10px] font-semibold uppercase tracking-wide text-primary-foreground">
@@ -925,7 +925,7 @@ export default function PagamentosMensais() {
                   lista.map((l) => (
                     <TableRow
                       key={l.paymentId}
-                      className="hover:bg-primary/5 dark:hover:bg-primary/10"
+                      className="odd:bg-card even:bg-muted/50 hover:bg-primary/5 dark:hover:bg-primary/10"
                     >
                       <TableCell className="whitespace-nowrap px-2 py-1 text-xs font-medium leading-tight">
                         {l.cliente}
@@ -1036,7 +1036,7 @@ export default function PagamentosMensais() {
 
       <Card className="card-soft">
         <CardHeader className="pb-3">
-          <CardTitle className="flex items-center gap-2 text-base">
+          <CardTitle className="flex items-center gap-2 text-base font-bold uppercase">
             <HandCoins className="h-4 w-4 text-amber-600 dark:text-amber-400" />
             Antecipação e trocou, pagou — carga por carga
           </CardTitle>
@@ -1153,7 +1153,7 @@ export default function PagamentosMensais() {
       {dados.semPeso.length > 0 && (
         <Card className="card-soft">
           <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle className="flex items-center gap-2 text-base font-bold uppercase">
               <AlertTriangle className="h-4 w-4 text-amber-600 dark:text-amber-400" />
               Por tonelada, sem peso do mês
             </CardTitle>
@@ -1203,7 +1203,7 @@ export default function PagamentosMensais() {
       {dados.receber.length > 0 && (
         <Card className="card-soft">
           <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle className="flex items-center gap-2 text-base font-bold uppercase">
               <Receipt className="h-4 w-4 text-sky-600 dark:text-sky-400" />
               Clientes que pagam a Multiplus
             </CardTitle>
@@ -1214,7 +1214,7 @@ export default function PagamentosMensais() {
           </CardHeader>
           <CardContent>
             <div className="overflow-hidden rounded-lg border">
-              <Table>
+              <Table className="text-xs [&_tbody_td]:px-2 [&_tbody_td]:py-0.5 [&_tbody_td]:leading-tight">
                 <TableHeader>
                   <TableRow className="bg-primary hover:bg-primary">
                     {["Cliente", "Cidade", "Valor mensal", "Boleto emitido em"].map((t, i) => (
@@ -1231,7 +1231,10 @@ export default function PagamentosMensais() {
                 </TableHeader>
                 <TableBody>
                   {dados.receber.map((r) => (
-                    <TableRow key={r.paymentId}>
+                    <TableRow
+                      key={r.paymentId}
+                      className="odd:bg-card even:bg-muted/50 hover:bg-muted/70"
+                    >
                       <TableCell className="font-medium">{r.cliente}</TableCell>
                       <TableCell className="text-xs">{r.cidade || "—"}</TableCell>
                       <TableCell className="text-right font-semibold tabular-nums">
@@ -1265,7 +1268,7 @@ export default function PagamentosMensais() {
       {dados.semDados.length > 0 && (
         <Card className="card-soft">
           <CardHeader className="pb-2">
-            <CardTitle className="flex items-center gap-2 text-base">
+            <CardTitle className="flex items-center gap-2 text-base font-bold uppercase">
               <FileWarning className="h-4 w-4 text-rose-600 dark:text-rose-400" />
               Clientes com movimento e sem valor cadastrado
             </CardTitle>
